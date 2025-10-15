@@ -1,0 +1,14 @@
+model: /scratch/bjb3az/active_prm/models/Qwen3-8B
+tensor-parallel-size: 2
+max-num-batched-tokens: 20000 # needs to be way higher
+max-model-len: 16384
+max-num-seqs: 1024
+enable-chunked-prefill: True # may get higher throughput when set to True. When activated, Please increase max_num_batched_tokens or decrease max_model_len.
+dtype: auto
+enforce-eager: False
+disable-custom-all-reduce: True
+skip-tokenizer-init: False
+trust-remote-code: True
+gpu-memory-utilization: 0.8
+host: '0.0.0.0'
+port: 8000

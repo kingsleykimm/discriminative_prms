@@ -1,0 +1,11 @@
+models/**
+dataset/**
+outputs/** 
+*.err
+*.out
+**__pycache**
+
+**wandb**
+training_runs/** 
+
+*.png

@@ -1,0 +1,36 @@
+model: /scratch/bjb3az/active_prm/models/Qwen3-8B # put in local model path here
+verifier: False # whether we are generating or performing verification (use QwQ-32B model with this)
+is_traj: True # whether we are doing step or trajectory verification
+question_dataset: /scratch/bjb3az/active_prm/dataset/OpenThoughts-114k-math/data # the dataset to input from
+split: test
+output_path: /scratch/bjb3az/active_prm/dataset/openthoughts_rollouts_aime_math/train.parquet
+tensor_model_parallel_size: 4 # how many GPUs we are spreading the model across, should be >= 4
+max_num_batched_tokens: 8192
+max_model_len: null
+max_num_seqs: 512
+enable_chunked_prefill: True # may get higher throughput when set to True. When activated, Please increase max_num_batched_tokens or decrease max_model_len.
+dtype: auto
+enforce_eager: False
+free_cache_engine: False
+disable_custom_all_reduce: True
+skip_tokenizer_init: False
+trust_remote_code: True
+gpu_memory_utilization: 0.9
+swap_space: 16
+temperature: 0.6
+top_p : 0.95
+top_k: 40
+min_p: 0
+num_examine: 5
+step_response_length: 3580 # response length, should almost always be changed
+max_trajectory_steps: 10
+disable_log_stats: False
+max_prompt_length: 512 # how large our input can be, for verification put this very high
+n: 8 # number of dynamic samples
+max_chunk_tokens: 256
+source_keys: ['math', 'amc_aime', 'aops_forum']
+save_interval: 100 # per how many batches to save
+batch_size: 128
+resume_ind: [-1] # what batch index to resume from in the dataloader
+reasoning_parser: qwen3
+distributed_executor_backend: mp

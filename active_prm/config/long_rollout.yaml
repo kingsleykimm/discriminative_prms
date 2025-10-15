@@ -1,0 +1,27 @@
+model: /scratch/bjb3az/active_prm/models/QwQ-32B
+question_dataset: /scratch/bjb3az/active_prm/dataset/OpenThoughts-114k-math/data
+output_path: /scratch/bjb3az/active_prm/dataset/openthoughts_qwq/train.parquet
+tensor_model_parallel_size: 4
+max_num_batched_tokens: 8192
+max_model_len: null
+max_num_seqs: 512
+enable_chunked_prefill: True # may get higher throughput when set to True. When activated, Please increase max_num_batched_tokens or decrease max_model_len.
+dtype: auto
+enforce_eager: False
+free_cache_engine: False
+disable_custom_all_reduce: True
+skip_tokenizer_init: False
+trust_remote_code: True
+gpu_memory_utilization: 0.9
+temperature: 0.6
+min_p: 0.05
+top_k: -1
+num_examine: 5
+step_response_length: 8192
+max_trajectory_steps: 10
+disable_log_stats: False
+max_prompt_length: 1024
+n: 4
+batch_size: 128
+max_chunk_tokens: 512
+source_keys: ['math', 'amc_aime', 'aops_forum']

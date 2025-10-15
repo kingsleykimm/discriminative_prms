@@ -1,0 +1,10 @@
+Different Scripts and their purposes:
+
+I used the python package hydra for easy config management, it allows us to just provide key-value pairs on the command line, as you can see in many of the scripts, to easily plug in different configurations we want, like changing the model or the dataset. 
+
+Rollout:
+The rollout scrips contain the slurm scripts to run on Rivanna to collect either QwQ-32B judge responses or generations for dataset questions. All of the rollout scripts use the config/rollout_generator.yaml file, which you can tweak through the command line, as seen in the scripts in the folder. I have put comments describing each of the arguments, and their purpose. Two important parameters are the 'save_interval' and 'resume_ind' parameters - because rollouts take an extremely long time, we cannot get the entire dataset done with just one slurm script run. Thus, we need to save the outputs of batches in pickled files, and then merge them all together after we have fully went through the dataset. 
+Each time a script is run, the save_interval will save the outputs at that interval into a subdirectory of output_path - so make sure the output_path parameter is an existing directory. We can use this to track how much of the dataset is done at each point, so that we can parallelize this further.
+
+Trainer:
+Most of the trainer script was done by subclassing and overriding the compute_loss function. The trainer config file can be found under config/base.yaml, as well as the config/accelerate_config.yaml. The accelerate_config file is important because it gives some base settings about how we want to run our distributed code - however notice in the multi node training scripts that you need to still override by passing in command line arguments to fit the script's resource requirements - for example: num_machines -> # nodes, num_processes -> # gpus on a single node, machine_rank -> rank of the machine that runs the main process. So these must be before the call of active_prm.main, and then provide the double dash '--' and any config arguments you want to change after.
