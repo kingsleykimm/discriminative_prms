@@ -12,6 +12,16 @@ from math_verify import math_metric, LatexExtractionConfig, parse, ExprExtractio
 
 from utils import last_boxed_only_string
 
+def set_special_token_ids(prm_token, good_token, bad_token, tokenizer):
+
+    prm_token_id = tokenizer.encode(f"{prm_token}")[-1] if prm_token else None
+    good_token_id = tokenizer.encode(f"{good_token}",add_special_tokens=False)[-1]
+    bad_token_id = tokenizer.encode(f"{bad_token}",add_special_tokens=False)[-1]
+
+    return prm_token_id, good_token_id, bad_token_id
+
+
+
 def group_data_by_qa(dataset) -> Dict[Tuple[str, str], List[str]]:
     """
     Group inputs by (question, answer) pairs.

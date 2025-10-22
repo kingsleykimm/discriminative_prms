@@ -1,24 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=bestofn_mixed_loss_traj_weighted_sum_norm_1.2
-#SBATCH -A cywlab
-#SBATCH --nodes=1
-#SBATCH --ntasks-per-node=1
-#SBATCH --time=18:30:00
-#SBATCH --partition=gpu
-#SBATCH --gres=gpu:a100:1
-#SBATCH --constraint=a100_80gb
-#SBATCH --cpus-per-task=4
-#SBATCH --mem-per-cpu=24G
-#SBATCH --output=scratch_output/bestofn_mixed_loss_traj_weighted_sum_norm.out
-#SBATCH --error=scratch_output/bestofn_mixed_loss_traj_weighted_sum_norm.err
-#SBATCH --exclude=udc-an37-13
+# module load ninja
+# module load gcc/14.2.0
+# module load cuda/12.8.0
+# module load miniforge
 
-module load ninja
-module load gcc/14.2.0
-module load cuda/12.8.0
-module load miniforge
-
-nvidia-smi
+# nvidia-smi
 
 dataset_paths=(
 
@@ -32,7 +18,7 @@ dataset_paths=(
 )
 
 model_paths=(
-    /scratch/bjb3az/active_prm/models/mixed_loss_traj_weighted_1.2
+    /u/bjb3az/active_prm/models/implicit_prm_openthoughts
     # /scratch/bjb3az/active_prm/models/prod_loss_filtered
     # /scratch/bjb3az/active_prm/models/traj_loss
     # /scratch/bjb3az/active_prm/models/ours_full
@@ -49,7 +35,7 @@ model_paths=(
 
 intermediate_save_base_paths=(
     # /scratch/bjb3az/active_prm/dataset/bestofn/mixed_loss
-    /scratch/bjb3az/active_prm/dataset/bestofn/mixed_loss_traj_weighted_1.2
+    /scratch/bjb3az/active_prm/dataset/bestofn/implicit_prm_openthoughts
     # /scratch/bjb3az/active_prm/dataset/bestofn/traj_loss
     # /scratch/bjb3az/active_prm/dataset/bestofn/ours_full
     # /scratch/bjb3az/active_prm/models/min_loss

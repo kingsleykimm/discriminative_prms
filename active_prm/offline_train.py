@@ -8,7 +8,6 @@ import tqdm
 from argparse import ArgumentParser
 from typing import List
 from prm_modelling.modeling_qwen2_rm import Qwen2ForProcessRewardModel
-from prm_modelling.modeling_qwen3_rm import Qwen3ForProcessRewardModel
 from dataset import PRMDataset, PRMCollator
 from transformers import AutoTokenizer
 from torch.utils.data import Dataset
@@ -70,7 +69,9 @@ def active_prm_entrypoint(
     ):
     torch.manual_seed(seed)
     model : Qwen2ForProcessRewardModel | Qwen3ForProcessRewardModel = None
-    model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
+    with deepspeed.zero.Init():
+        model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
+    # model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     tsdict = pkl.load(open(data_path, "rb")) # will come in the form of k1,k2,k3 tensordict
     
@@ -215,7 +216,6 @@ def vanilla_prm_entrypoint(
         model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
     else:
         model = Qwen3ForProcessRewardModel.from_pretrained(model_path)
-    model = model.to('cuda')
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     dataset = PRMDataset(data_path, tokenizer=tokenizer, split='train', num_points=num_points, start_ind=resume_index)
     step_token_id = tokenizer("<extra_0>").input_ids[0]
@@ -400,7 +400,8 @@ def combined_loss(
     output_path : str,
     aggregation : str = 'prod',
 ):
-    model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
+    with deepspeed.zero.Init():
+        model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     
     # Load trajectory dataset
