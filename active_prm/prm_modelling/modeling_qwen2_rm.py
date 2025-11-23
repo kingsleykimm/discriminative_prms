@@ -1562,7 +1562,7 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
         super().__init__(config)
         print(config)
         self.model = Qwen2Model(config)
-        self.num_labels = 3
+        self.num_labels = 1
         self.score = nn.Sequential(
             nn.Linear(config.hidden_size, config.hidden_size),
             nn.ReLU(),
@@ -1620,6 +1620,11 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
         hidden_states = outputs[0]
         logits = self.score(hidden_states)
         logits = logits.float()
+        if correctness is None:
+            correctness = torch.zeros(input_ids.shape[0], device=input_ids.device)
+        else:
+            none_mask = correctness.isnan()
+            correctness = torch.where(none_mask, torch.zeros_like(correctness), correctness).float()
         # output shape: (batch_size, seq_len, num_labels)
         loss = None
         if labels is not None:
@@ -1637,49 +1642,58 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                     agg = -temperature * (
                         torch.logsumexp(-p0 / temperature, dim=1) - torch.log(reward_lengths)
                     )  # (B,)
-
-                    softmin_score = torch.sigmoid(agg)  # (B,)
-                    loss = torch.mean(
-                        correctness * torch.log(softmin_score) +
-                        (~correctness) * torch.log(1 - softmin_score)
+                    eps = 1e-8
+                    agg = torch.clamp(agg, eps, 1 - eps)
+                    # softmin_score = torch.sigmoid(agg)  # (B,)
+                    loss = -torch.mean(
+                        correctness * torch.log(agg) +
+                        (1 - correctness) * torch.log(1 - agg)
                     )
                 else:
-                    probs = torch.softmax(logits, dim=-1)  # (batch_size, max_seq_len, 3)
+                    # probs = torch.softmax(logits, dim=-1)  # (batch_size, max_seq_len, 3)
                 # Get probabilities for class 0
-                    prob_class_0 = probs[:, :, 0]  # (batch_size, max_seq_len)
+                    prob_class_0 = logits[:, :, 0]  # (batch_size, max_seq_len) logits
                     if orm:
                         valid_mask = (labels != -100)
-                        prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
-                        outcome_reward = prob_class_0_masked[:, -1]
-                        loss = -alpha * torch.mean(
-                            correctness * torch.log(outcome_reward) + 
-                            torch.logical_not(correctness) * torch.log(1 - outcome_reward)
-                        )
+                        # Find the last valid (unmasked) position for each element in the batch
+                        # valid_mask shape: (batch_size, seq_len)
+                        last_valid_indices = valid_mask.long().cumsum(dim=1).argmax(dim=1)  # (batch_size,)
+                        
+                        # Gather the logits at the last valid position for each batch element
+                        batch_indices = torch.arange(prob_class_0.size(0), device=prob_class_0.device)
+                        outcome_reward = prob_class_0[batch_indices, last_valid_indices]
+                        loss = torch.nn.functional.binary_cross_entropy_with_logits(outcome_reward, correctness)
+                        # eps = 1e-8
+                        # outcome_reward = torch.clamp(torch.sigmoid(outcome_reward), eps, 1 - eps)
+                        # loss = -alpha * torch.mean(
+                        #     correctness * torch.log(outcome_reward) + 
+                        #     (1 - correctness) * torch.log(1 - outcome_reward)
+                        # )
                     # Create mask for valid labels and set invalid positions to 1 (so they don't affect the product)
                     elif aggregation == 'prod':
                         valid_mask = (labels != -100)  # (batch_size, max_seq_len)
-                        prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.ones_like(prob_class_0))
-                    
-                    # Compute product across sequence dimension for each batch
-                        prod_reduce = torch.prod(prob_class_0_masked, dim=-1)  # (batch_size,)
-                    # Proper cross-entropy loss for trajectory-level classification
-                    # prod_reduce is the probability of correctness, correctness is ground truth
                         eps = 1e-8  # Small epsilon to prevent log(0)
-                        prod_reduce_clamped = torch.clamp(prod_reduce, eps, 1 - eps)
-                    
-                    # Cross-entropy: -[y*log(p) + (1-y)*log(1-p)]
-                        loss = -alpha * torch.mean(
-                            correctness * torch.log(prod_reduce_clamped) + 
-                            torch.logical_not(correctness) * torch.log(1 - prod_reduce_clamped)
-                        )
-                    elif aggregation == 'min':
-                        valid_mask = (labels != -100)
                         prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
-                        min_reduce = torch.min(prob_class_0_masked, dim=-1).values
-                        loss = -alpha * torch.mean(
-                            correctness * torch.log(min_reduce) + 
-                            torch.logical_not(correctness) * torch.log(1 - min_reduce)
-                        )
+                        # sum_reduce = torch.sum(torch.log(torch.clamp(prob_class_0_masked, eps, 1 - eps)), dim=-1)
+                        # sum_reduce = torch.sum(torch.log(prob_class_0_masked + eps), dim =-1)
+                        prod_reduce = torch.mean(prob_class_0_masked, dim = -1)
+                        loss = torch.nn.functional.binary_cross_entropy_with_logits(prod_reduce, correctness)
+                        # loss = -alpha * torch.mean(
+                        #     correctness * torch.log(prod_reduce) + 
+                        #     (1 - correctness) * torch.log(1 -prod_reduce)
+                        # )
+                    elif aggregation == 'min':
+                       
+                        valid_mask = (labels != -100)
+                        # print(valid_mask.sum(-1))
+                        prob_class_0_masked = torch.where(valid_mask, prob_class_0, float("inf"))
+                        min_reduce = torch.min(prob_class_0_masked, dim=-1).values # -> batch_size
+                        pos_weight = torch.tensor(0.35, device=min_reduce.device)
+                        loss = torch.nn.functional.binary_cross_entropy_with_logits(min_reduce, correctness, pos_weight=pos_weight)
+                        # loss = -alpha * torch.mean(
+                        #     correctness * torch.log(min_reduce) + 
+                        #     (1 - correctness) * torch.log(1 - min_reduce)
+                        # )
             
                 
             else:
