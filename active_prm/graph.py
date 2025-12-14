@@ -395,7 +395,7 @@ def create_grid_plot(datasets):
     plt.subplots_adjust(top=0.88)  # Make more room for suptitle to avoid overlap
     
     # Save the plot
-    output_path = f'/scratch/bjb3az/active_prm/{model_names_str}_grid_comparison.png'
+    output_path = f'/u/bjb3az/active_prm/{model_names_str}_grid_comparison.png'
     plt.savefig(output_path, dpi=300, bbox_inches='tight', facecolor='white', edgecolor='none')
     plt.show()
     

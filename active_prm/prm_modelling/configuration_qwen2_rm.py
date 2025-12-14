@@ -136,7 +136,9 @@ class Qwen2RMConfig(PretrainedConfig):
         self.use_cache = use_cache
         self.rope_theta = rope_theta
         self.attention_dropout = attention_dropout
-        self.num_labels = num_labels
+        self.id2label = {
+            0 : "correct", 1 : "okay", 2 : "incorrect",
+        }
         super().__init__(
             tie_word_embeddings=tie_word_embeddings,
             **kwargs,

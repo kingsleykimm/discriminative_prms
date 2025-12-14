@@ -5,22 +5,14 @@ from typing import Dict, List, Tuple
 import pickle as pkl
 import torch
 from datasets import load_dataset
+import math
 from tqdm import tqdm
 import numpy as np
+import os
 from prm_modelling.prm_worker import QwenPRMWorker
 from math_verify import math_metric, LatexExtractionConfig, parse, ExprExtractionConfig
 
 from utils import last_boxed_only_string
-
-def set_special_token_ids(prm_token, good_token, bad_token, tokenizer):
-
-    prm_token_id = tokenizer.encode(f"{prm_token}")[-1] if prm_token else None
-    good_token_id = tokenizer.encode(f"{good_token}",add_special_tokens=False)[-1]
-    bad_token_id = tokenizer.encode(f"{bad_token}",add_special_tokens=False)[-1]
-
-    return prm_token_id, good_token_id, bad_token_id
-
-
 
 def group_data_by_qa(dataset) -> Dict[Tuple[str, str], List[str]]:
     """
@@ -41,7 +33,7 @@ def group_data_by_qa(dataset) -> Dict[Tuple[str, str], List[str]]:
     return dict(grouped_data)
 
 
-def calculate_score(probabilities: torch.Tensor, score_type : str) -> List[float]:
+def calculate_score(probabilities: torch.Tensor, score_type : str, temperature: float = 0.5) -> List[float]:
     """
     Calculate scores for each tensor from PRM inference.
 
@@ -60,32 +52,37 @@ def calculate_score(probabilities: torch.Tensor, score_type : str) -> List[float
         # Handle different tensor shapes
         if sample.dim() == 1:
             # If 1D tensor, treat as already unrolled
-            unpad_probs = sample.unsqueeze(0) if sample.sum() > 0 else torch.zeros(1, probabilities.shape[-1])
+            # Check if any non-zero values exist
+            unpad_probs = sample.unsqueeze(0) if (sample != 0).any() else torch.zeros(1, probabilities.shape[-1])
         elif sample.dim() == 2:
-            # Original logic for 2D tensors
-            unpad_probs = sample[sample.sum(dim=1) != 0].reshape(-1, probabilities.shape[-1])
+            # For 2D tensors, mask out rows where all values are zero
+            # This correctly handles padding regardless of value cancellation
+            non_zero_mask = (sample.abs().sum(dim=1) != 0)
+            unpad_probs = sample[non_zero_mask].reshape(-1, probabilities.shape[-1])
         else:
             # Handle other cases
             unpad_probs = sample.reshape(-1, probabilities.shape[-1])
 
         # Ensure we have valid probabilities to work with
+        # but if it's vanilla step prm min then we should use softmax across all
         if unpad_probs.shape[0] == 0:
-            scores.append(0.0)
-            continue
-        temperature = 0.5
-
-        softmax = torch.softmax(unpad_probs, dim=-1)
+            score = torch.Tensor(0)
+        unpad_probs = torch.sigmoid(unpad_probs)
         if score_type == 'sum':
-            score = torch.log(softmax[:, 0]).sum()
+            score = torch.log(unpad_probs[:, 0]).sum()
+        elif score_type == "orm":
+            score = unpad_probs[-1, 0]
         elif score_type == 'sum_norm':
-            score = torch.log(softmax[:, 0]).sum() / softmax.shape[0]
-        # elif score_type == 'softmin':
-        #     unpad_probs /= temperature
-        #     softmin = torch.softmin(unpad_probs, dim=-1)
+            score = torch.exp(torch.log(unpad_probs[:, 0]).sum()) / unpad_probs.shape[0]
+        elif score_type == 'softmin':
+            p0 = unpad_probs[:, 0]
+            score = -temperature * (
+                torch.logsumexp(-p0 / temperature, dim=0) - math.log(p0.shape[0])
+            )  # (B,)
         elif score_type == 'min':
-            score = torch.min(softmax[:, 0])
+            score = torch.min(unpad_probs[:, 0])
         elif score_type == 'norm':
-            positive_probs = softmax[:, 0]
+            positive_probs = unpad_probs[:, 0]
             if positive_probs.shape[0] <= 1:
                 # Not enough samples for meaningful normalization
                 score = torch.min(positive_probs)
@@ -135,7 +132,7 @@ def main():
     parser.add_argument("--intermediate_save_path", type=str, default=None,
                        help="Path to save intermediate results")
     parser.add_argument("--score_type", type=str, default='sum')
-
+    parser.add_argument("--temperature", type=float, default=0.5)
     args = parser.parse_args()
     
     # Load dataset
@@ -157,9 +154,9 @@ def main():
     num_n = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
     results = {n : [] for n in num_n}
     # Process each (question, answer) pair
+    ind = 0
     for (question, answer), inputs_list in tqdm(grouped_data.items(), 
                                                desc="Processing Q&A pairs"):
-        
         # Sample n inputs (or all if less than n available)
         
         # Prepare data for PRM inference
@@ -167,20 +164,24 @@ def main():
         inference_data = [[question, inp] for inp in inputs_list]
         
         # Perform inference
-        try:
+        
             # processed_generate expects already formatted text
-            
-            tensors = prm_worker.processed_generate(
-                inputs_list, 
-                batch_size=args.batch_size,
-                verbose=False
-            )
-            # tensors has shape (n_samples, max_padded_steps, 3)
-            
-            # Calculate scores for each tensor
-            scores = calculate_score(tensors, args.score_type)
+        tensors = prm_worker.processed_generate(
+            inputs_list, 
+            batch_size=args.batch_size,
+            verbose=False
+        )
+        # tensors has shape (n_samples, max_padded_steps, 3)
+        
+        # Synchronize after distributed generation
+        if torch.distributed.is_initialized():
+            torch.distributed.barrier()
+        
+        # Calculate scores for each tensor
+        if torch.distributed.get_rank() == 0:
+            scores = calculate_score(tensors, args.score_type, args.temperature)
             # print(scores)
-            
+            print("scores len", len(scores), "input list len", len(inputs_list))
             for n in num_n:
                 results[n].append(
                     {
@@ -190,26 +191,41 @@ def main():
                         "scores": scores[:min(n, len(scores))]
                     }
                 )
+        
+        # Synchronize after rank 0 processes results
+        if torch.distributed.is_initialized():
+            torch.distributed.barrier()
+                
+        # except Exception as e:
+        #     print(f"Error processing pair: {e}")
+    
+    # Synchronize before file I/O
+    if torch.distributed.is_initialized():
+        torch.distributed.barrier()
+    
+    if torch.distributed.get_rank() == 0:
+        print("interemdiate save of results for later")
+        if args.intermediate_save_path is not None:
+            os.makedirs(os.path.dirname(args.intermediate_save_path), exist_ok=True)
+            with open(args.intermediate_save_path, "wb") as f:
+                pkl.dump(results, f)
+        
+        info = {n : [] for n in num_n}
+        for n in num_n:
+            num_correct = 0
+            for result in results[n]:
+                scores = np.array(result["scores"])
+                pick = result["model_answers"][scores.argmax()]
+                is_correct = check_correctness(pick, result["ground_truth"])
+                num_correct += is_correct
+            info[n].append(num_correct / len(results[n]))
             
-        except Exception as e:
-            print(f"Error processing pair: {e}")
+        for n in num_n:
+            print(f"Number of correct answers for n={n}: {info[n]}")
     
-    print("interemdiate save of results for later")
-    if args.intermediate_save_path is not None:
-        with open(args.intermediate_save_path, "wb") as f:
-            pkl.dump(results, f)
-    
-    info = {n : [] for n in num_n}
-    for n in num_n:
-        num_correct = 0
-        for result in results[n]:
-            scores = np.array(result["scores"])
-            pick = result["model_answers"][scores.argmax()]
-            is_correct = check_correctness(pick, result["ground_truth"])
-            num_correct += is_correct
-        info[n].append(num_correct / len(results[n]))
-    
-    for n in num_n:
-        print(f"Number of correct answers for n={n}: {info[n]}")
+    # Final synchronization before exit
+    if torch.distributed.is_initialized():
+        torch.distributed.barrier()
+
 if __name__ == "__main__":
     main() 

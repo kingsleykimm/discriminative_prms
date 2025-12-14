@@ -295,20 +295,6 @@ def prm_loss_func(logits, labels, num_items_in_batch=None):
 
 
 def truncate_after_nth_boxed(text: str, n: int) -> str:
-    """
-    Finds the n-th occurrence of a LaTeX \\boxed{} environment in a string
-    and truncates the string immediately after this occurrence.
-    It correctly handles nested \\boxed{} commands and escaped braces \{ \}.
-
-    Args:
-        text: The input string containing LaTeX.
-        n: The occurrence number of \\boxed{} to find (1-indexed).
-
-    Returns:
-        The truncated string ending after the n-th \\boxed{...},
-        or None if the n-th occurrence cannot be found
-        or if there's a malformed \\boxed{} structure.
-    """
 
     # Constant for the command string
     boxed_command = "\\boxed{"

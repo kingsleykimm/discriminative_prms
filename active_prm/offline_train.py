@@ -7,7 +7,7 @@ import random
 import tqdm
 from argparse import ArgumentParser
 from typing import List
-from prm_modelling.modeling_qwen2_rm import Qwen2ForProcessRewardModel
+from prm_modelling.modeling_qwen2_rm import Qwen2ForProcessRewardModel, Qwen2Config
 from dataset import PRMDataset, PRMCollator
 from transformers import AutoTokenizer
 from torch.utils.data import Dataset
@@ -66,12 +66,14 @@ def active_prm_entrypoint(
     combined : bool = False,
     traj_path : str = None,
     aggregation : str = 'prod',
+    temperature : float = 1.0,
     ):
     torch.manual_seed(seed)
-    model : Qwen2ForProcessRewardModel | Qwen3ForProcessRewardModel = None
     with deepspeed.zero.Init():
-        model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
-    # model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
+        model = Qwen2ForProcessRewardModel.from_pretrained(
+        model_path,
+        low_cpu_mem_usage=False,
+    )
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     tsdict = pkl.load(open(data_path, "rb")) # will come in the form of k1,k2,k3 tensordict
     
@@ -123,7 +125,7 @@ def active_prm_entrypoint(
         print(f"Lightman sampled {num_points} points")
     
     if combined:
-        combined_loss(input_li, label_li, model_path, traj_path, config_path, output_path, aggregation)
+        combined_loss(input_li, label_li, model_path, traj_path, config_path, output_path, aggregation, temperature)
         exit()
     dataset = TinyDataset(input_li, label_li) 
     collator = PRMCollator(tokenizer, max_length=-1, label_type='labels')
@@ -158,6 +160,25 @@ def make_collate_fn(tokenizer, step_token, binary):
     def collate_fn(batch):
         inputs = []
         inputs = [item['inputs'] for item in batch]
+        tokenized_inputs = tokenizer(
+            inputs,
+            padding='longest',
+            return_tensors='pt'
+        )
+        labels = []
+        gt = [item['hard_labels'] for item in batch]
+        for ind, (inp, gt_label) in enumerate(zip(tokenized_inputs.input_ids, gt)):
+            if binary:
+                gt_label = [0 if g in (0,1) else 1 for g in gt_label]
+            label = inp.clone()
+            label[label != step_token] = -100
+            if len(gt_label) != (label != -100).sum():
+                print("alignment error", inputs[ind], gt_label, (label != -100).sum(), len(gt_label))
+                labels.append(None)
+            else:
+                label[label != -100] = torch.tensor(gt_label)
+                labels.append(label)
+       
         # processed_inputs = []
         # for item in batch:
         #     inp = item['inputs']
@@ -166,33 +187,25 @@ def make_collate_fn(tokenizer, step_token, binary):
         #     question = question.replace('<extra_0>', '')
 
         #     processed_inputs.append(question + '<|im_start|>assistant' + answer)
-            
         correct = [item['correct'] for item in batch]
-        tokenized_inputs = tokenizer(
-            inputs,
-            padding='longest',
-            return_tensors='pt'
+        
+        # Filter out None labels and corresponding inputs/correct values
+        valid_indices = [i for i, label in enumerate(labels) if label is not None]
+        if len(valid_indices) == 0:
+
+            return None
+        inputs = [inputs[i] for i in valid_indices]
+        correct = [correct[i] for i in valid_indices]
+        labels = [labels[i] for i in valid_indices]
+        
+        filtered_tokenized_inputs = tokenizer(
+            inputs, padding="longest", return_tensors="pt"
         )
-
-        labels = []
-        gt = [item['hard_labels'] for item in batch]
-        for ind, (inp, gt_label) in enumerate(zip(tokenized_inputs.input_ids, gt)):
-            if binary:
-                gt_label = [0 if g in (0,1) else 1 for g in gt_label]
-            label = inp.clone()
-            label[label != step_token] = -100
-            try:
-                label[label != -100] = torch.tensor(gt_label)
-            except:
-                _len = (label != -100).sum()
-                print("alignment error", inputs[ind], gt_label)
-                label[label != -100] = torch.tensor(gt_label[:_len])
-            labels.append(label)
-
+      
         
         ret = {
-            'input_ids': tokenized_inputs.input_ids,
-            'attention_mask': tokenized_inputs.attention_mask,
+            'input_ids': filtered_tokenized_inputs.input_ids,
+            'attention_mask': filtered_tokenized_inputs.attention_mask,
             'correct' : torch.tensor(correct),
             'labels' : torch.stack(labels, dim=0)
         }
@@ -210,12 +223,14 @@ def vanilla_prm_entrypoint(
     traj_loss : bool = False,
     aggregation : str = 'prod',
     orm : bool = False,
+    temperature : float = 1.0,
     ):
     torch.manual_seed(42)
-    if 'qwen2' in model_path.lower():
-        model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
-    else:
-        model = Qwen3ForProcessRewardModel.from_pretrained(model_path)
+    # config = Qwen2Config.from_pretrained(model_path)
+    # with deepspeed.zero.Init():
+    config = Qwen2Config.from_pretrained(model_path)
+    model = Qwen2ForProcessRewardModel.from_pretrained(model_path, torch_dtype=torch.bfloat16)
+        # model = Qwen2ForProcessRewardModel(config)
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     dataset = PRMDataset(data_path, tokenizer=tokenizer, split='train', num_points=num_points, start_ind=resume_index)
     step_token_id = tokenizer("<extra_0>").input_ids[0]
@@ -232,20 +247,25 @@ def vanilla_prm_entrypoint(
         )
     client_sd = {}
     for step, batch in enumerate(tqdm.tqdm(dataloader)):
+        if batch is None:
+            continue
         input_ids, attention_mask, labels, correct = batch['input_ids'], batch['attention_mask'], batch['labels'], batch['correct']
         input_ids = input_ids.to('cuda')
         attention_mask = attention_mask.to('cuda')
         labels = labels.to('cuda')
         correct = correct.to('cuda')
-        loss = model_engine(input_ids=input_ids, attention_mask=attention_mask, labels=labels, return_dict=True, traj_loss=traj_loss, correctness=correct, aggregation=aggregation, orm=orm).loss
+        loss = model_engine(input_ids=input_ids, attention_mask=attention_mask, labels=labels, return_dict=True, traj_loss=traj_loss, correctness=correct, aggregation=aggregation, orm=orm, temperature=temperature).loss
         model_engine.backward(loss)
         model_engine.step()
         # if step % save_interval == 0:
         #     client_sd['step'] = step
         #     ckpt_id = loss.item()
-    lean_state_dict = deepspeed.checkpoint.utils.clone_tensors_for_torch_save(model_engine.module.state_dict())
-    if comm.get_rank() == 0:
-        model.save_pretrained(save_directory=output_path, state_dict=lean_state_dict, safe_serialization=True)
+    with deepspeed.zero.GatheredParameters(model.parameters(), modifier_rank=0):
+        if torch.distributed.get_rank() == 0:
+            model.save_pretrained(output_path)
+    # lean_state_dict = deepspeed.checkpoint.utils.clone_tensors_for_torch_save(model_engine.module.state_dict())
+    # if comm.get_rank() == 0:
+    #     model.save_pretrained(save_directory=output_path, state_dict=lean_state_dict, safe_serialization=True)
     
 class CombinedDataset(Dataset):
     def __init__(self, step_inputs: List[str], step_labels: List[int], traj_dataset: Dataset):
@@ -399,9 +419,13 @@ def combined_loss(
     config_path : str,
     output_path : str,
     aggregation : str = 'prod',
+    temperature : float = 1.0,
 ):
     with deepspeed.zero.Init():
-        model = Qwen2ForProcessRewardModel.from_pretrained(model_path)
+        model = Qwen2ForProcessRewardModel.from_pretrained(
+        model_path,
+        low_cpu_mem_usage=False,
+    )
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     
     # Load trajectory dataset
@@ -438,10 +462,10 @@ def combined_loss(
         traj_labels = traj_labels.to('cuda')
         step_loss = model_engine(input_ids=step_input_ids, attention_mask=step_attention_mask, labels=step_labels, return_dict=True).loss
 
-        traj_loss = model_engine(input_ids=traj_input_ids, attention_mask=traj_attention_mask, labels=traj_labels, return_dict=True, traj_loss=True, aggregation=aggregation, correctness=traj_correct).loss
+        traj_loss = model_engine(input_ids=traj_input_ids, attention_mask=traj_attention_mask, labels=traj_labels, return_dict=True, traj_loss=True, aggregation=aggregation, correctness=traj_correct, temperature=temperature).loss
 
         # implement PCGrad here
-        model_engine.backward(step_loss + 1.5 * traj_loss)
+        model_engine.backward(step_loss + 1.2 * traj_loss)
         model_engine.step()
     lean_state_dict = deepspeed.checkpoint.utils.clone_tensors_for_torch_save(model_engine.module.state_dict())
     if comm.get_rank() == 0:
@@ -470,6 +494,7 @@ if __name__ == '__main__':
     parser.add_argument('--traj_loss', action="store_true")
     parser.add_argument('--agg', type=str, default='prod')
     parser.add_argument('--orm', action="store_true")
+    parser.add_argument('--temperature', type=float, default=1.0)
     args = parser.parse_args()
     if args.vanilla:
         vanilla_prm_entrypoint(
@@ -483,6 +508,7 @@ if __name__ == '__main__':
         traj_loss=args.traj_loss,
         aggregation=args.agg,
         orm=args.orm,
+        temperature=args.temperature,
     )
     else:
         active_prm_entrypoint(
@@ -499,6 +525,7 @@ if __name__ == '__main__':
             combined=args.combined,
             traj_path=args.traj_path,
             aggregation=args.agg,
+            temperature=args.temperature,
         )
 
 

@@ -13,7 +13,6 @@ from tqdm import tqdm
 from transformers import AutoModel, AutoTokenizer
 
 from .modeling_qwen2_rm import Qwen2ForProcessRewardModel
-from .modeling_qwen3_rm import Qwen3ForProcessRewardModel
 
 
 SYS_MESSAGE = {
@@ -196,11 +195,9 @@ class QwenPRMWorker(ModelWorker):
             batch_logits = []
             with self.accelerator.split_between_processes(batch) as batch_per_device:
                 model_inputs = tokenizer(batch_per_device, return_tensors="pt", padding=True).to(model.device)
-
                 outputs = model.forward(**model_inputs)
                 pred_mask = model_inputs["input_ids"] == self.rr_token_id
                 step_reward = make_step_rewards(outputs[0], pred_mask)
-                print(step_reward.shape)
                 total_outputs.append(step_reward)
             if verbose and i == 0:
                 print("Example:\n" f"Input: {batch[0]}\n" f"Output: {total_outputs[0]}\n")

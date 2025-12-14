@@ -6,30 +6,32 @@ import huggingface_hub
 
 def make_step_rewards(logits, token_masks):
     print("logits shape check", logits.shape)
-    probabilities = F.softmax(logits, dim=-1)
+    probabilities = F.sigmoid(logits)
     probabilities = probabilities * token_masks.unsqueeze(-1) # bs, seq_len, num_labels
     
     all_scores_res = []
     for i in range(probabilities.size(0)):
         sample = probabilities[i] # seq_len, num_labels
-        positive_probs = sample[sample != 0].view(-1, 2)[:, 1] # valid_tokens, num_labels
+        positive_probs = sample[sample != 0].view(-1, 1)[:, 0] # valid_tokens, num_labels
         non_zero_elements_list = positive_probs.cpu().tolist()
+        print(len(non_zero_elements_list))
         all_scores_res.append(non_zero_elements_list)
     return all_scores_res
 
 
 # model_name = "/scratch/bjb3az/active_prm/models/DeepSeek-R1-Distill-Qwen-1.5B-PRM"
-model_name = "/scratch/bjb3az/active_prm/models/ours_30k"
+# model_name = "/u/bjb3az/active_prm/models/traj_loss_7b_min"
+# model_name = "Qwen/Qwen2.5-Math-7B-Instruct"
 # model_name = "/scratch/bjb3az/active_prm/models/Qwen3-8B-PRM"
 # model_name = "/scratch/bjb3az/active_prm/models/Qwen3-PRM-4B"
-device = "auto"
+device = "cuda:0"
 
-tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
+tokenizer = AutoTokenizer.from_pretrained("/localtmp/models/min_loss_7b_lr_5e-7_pos_0.35/", trust_remote_code=True)
 model = Qwen2ForProcessRewardModel.from_pretrained(
-    model_name, 
+    "/localtmp/models/min_loss_7b_lr_5e-7_pos_0.35/", 
     device_map=device, 
     torch_dtype=torch.bfloat16,
-    num_labels=3
+    num_labels=1,
     trust_remote_code=True,
 ).eval()
 print('Num_labels', model.num_labels)
@@ -74,12 +76,12 @@ token_masks = (input_ids == step_sep_id)
 step_reward = make_step_rewards(outputs[0], token_masks)
 print(step_reward)  # [[1.0, 0.1904296875, 0.9765625, 1.0]]
 
-model.save_pretrained('Qwen2.5-Math-PRM-1.5B-Binary')
+# model.save_pretrained('Qwen2.5-Math-7B-PRM-Three')
 # unmask = (input_ids != step_sep_id)
 # unmask = torch.nonzero(unmask, as_tuple=True)
 # print(tokenizer.decode(input_ids[unmask]))
 # print(tokenizer.decode(input_ids.tolist()))
 
 
-# model.save_pretrained('DeepSeek-R1-Distill-Qwen-1.5B-PRM')
+# model.save_pretrained('Qwen2.5-Math-7B-PRM-Three')
 # model.save_pretrained('Qwen3-PRM-4B')
