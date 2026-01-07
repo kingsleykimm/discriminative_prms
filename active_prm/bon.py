@@ -12,6 +12,7 @@ from tqdm import tqdm
 from math_verify import LatexExtractionConfig, math_metric
 from utils import last_boxed_only_string
 from vllm import LLM
+from vllm.pooling_params import PoolingParams
 
 
 def group_data_by_qa(dataset) -> Dict[Tuple[str, str], List[str]]:
@@ -43,12 +44,14 @@ def calculate_score(probabilities: List[torch.Tensor], score_type: str, temperat
             score = torch.Tensor(0)
         if num_labels > 1:
             unpad_probs = torch.softmax(unpad_probs, dim=-1)
+        else:
+            unpad_probs = torch.sigmoid(unpad_probs)
         if score_type == "sum":
             score = torch.log(unpad_probs[:, 0]).sum()
         elif score_type == "orm":
             score = unpad_probs[-1, 0]
         elif score_type == "sum_norm":
-            score = torch.exp(torch.log(unpad_probs[:, 0]).sum()) / unpad_probs.shape[0]
+            score = torch.mean(unpad_probs[:, 0])
         elif score_type == "softmin":
             p0 = unpad_probs[:, 0]
             score = -temperature * (torch.logsumexp(-p0 / temperature, dim=0) - math.log(p0.shape[0]))
@@ -132,6 +135,7 @@ def main() -> None:
         pooler_config={
             "pooling_type": "STEP",
             "step_tag_id": 151651,
+            "softmax" : "true",
         },
         hf_overrides={
             "num_labels": 3,
@@ -139,26 +143,27 @@ def main() -> None:
         seed=args.seed,
     )
 
+    pooling_params = PoolingParams(softmax=True, step_tag_id=151651)
     print("PRM worker loaded")
 
     num_n = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
     results = {n: [] for n in num_n}
 
     prompts = list(grouped_data.items())
-    iterator = tqdm(prompts, desc="Processing Q&A pairs", leave=True)
+    # iterator = tqdm(prompts, desc="Processing Q&A pairs", leave=True)
 
-    for (question, answer), inputs_list in iterator:
-        outputs = llm.reward(inputs_list)
-        probs = [output.outputs.data for output in outputs]
-        scores = calculate_score(probs, args.score_type, args.temperature, args.softmax)
-        
+    for (question, answer), inputs_list in prompts:
+        outputs = llm.reward(inputs_list, pooling_params=pooling_params)
+        # Save raw probabilities for each trajectory step (as lists for serialization)
+        probs = [output.outputs.data.cpu().numpy().tolist() for output in outputs]
+
         for n in num_n:
             results[n].append(
                 {
                     "question": question,
                     "ground_truth": answer,
                     "model_answers": inputs_list[: min(n, len(inputs_list))],
-                    "scores": scores[: min(n, len(scores))],
+                    "probs": probs[: min(n, len(probs))],
                 }
             )
 

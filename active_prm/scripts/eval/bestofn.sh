@@ -1,25 +1,24 @@
-# #!/bin/bash
-# # module load ninja
-# # module load gcc/14.2.0
-# # module load cuda/12.8.0
-# # module load miniforge
+#!/bin/bash
+# module load ninja
+# module load gcc/14.2.0
+# module load cuda/12.8.0
+# module load miniforge
 
-# nvidia-smi
+nvidia-smi
 
 dataset_paths=(
 
     # /scratch/bjb3az/active_prm/dataset/bestofn/numinamath_cot/processed.parquet
-    /u/bjb3az/active_prm/dataset/bestofn/aimo_rollouts/processed.parquet
-    /u/bjb3az/active_prm/dataset/bestofn/aime_2025_rollouts/processed.parquet
-    /u/bjb3az/active_prm/dataset/bestofn/math_500_rollouts/processed.parquet
-    /u/bjb3az/active_prm/dataset/bestofn/aime_2024_rollouts/processed.parquet
+
+    /localtmp/bestofn/math_500_rollouts/processed.parquet
+    /localtmp/bestofn/aime_2024_rollouts/processed.parquet
     # Add more dataset paths here as needed
     # /scratch/bjb3az/active_prm/dataset/bestofn/other_dataset/processed.parquet
 )
 
 model_paths=(
-    /localtmp/models/min_loss_7b_lr_5e-7_data_unified_auxillary_loss/
-        # /scratch/bjb3az/active_prm/models/prod_l  oss_filtered
+    /localtmp/models/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive
+        # /scratch/bjb3az/active_prm/models/prod_loss_filtered
     # /scratch/bjb3az/active_prm/models/traj_loss
     # /scratch/bjb3az/active_prm/models/ours_full
     # /scratch/bjb3az/active_prm/models/lightman_full
@@ -34,7 +33,7 @@ model_paths=(
 )
 
 intermediate_save_base_paths=(
-    /u/bjb3az/active_prm/dataset/bestofn/min_loss_7b_lr_5e-7_data_unified_auxillary_loss
+    /localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive
     # /u/bjb3az/active_prm/dataset/bestofn/traj_loss_7b_min_logit
     # /scratch/bjb3az/active_prm/dataset/bestofn/traj_loss
     # /scratch/bjb3az/active_prm/dataset/bestofn/ours_full
@@ -53,22 +52,27 @@ intermediate_save_base_paths=(
 for dataset_path in "${dataset_paths[@]}"; do
     # Extract dataset name for the intermediate save path
     dataset_name=$(basename "$(dirname "$dataset_path")")
-    
+
     for i in "${!model_paths[@]}"; do
-        intermediate_save_path="${intermediate_save_base_paths[$i]}/${dataset_name}_min.pkl"
-        # CUDA_VISIBLE_DEVICES=1,2,3 accelerate launch -m bestofn --parquet_file "$dataset_path" --model_path "${model_paths[$i]}" --batch_size 16 --intermediate_save_path "$intermediate_save_path" --score_type "min"
-        python bon.py --parquet-file "$dataset_path" --model-path "${model_paths[$i]}" --batch-size 16 --intermediate-save-path "$intermediate_save_path" --score-type "min" --tp-size 1 
+        intermediate_save_path="${intermediate_save_base_paths[$i]}/${dataset_name}.pkl"
+        # bon.py now saves raw probabilities; aggregation (score-type) is done in evaluator.py
+        python bon.py --parquet-file "$dataset_path" --model-path "${model_paths[$i]}" --batch-size 16 --intermediate-save-path "$intermediate_save_path"
     done
 done
 
+# Example files to evaluate (update paths as needed)
 files=(
-    "/u/bjb3az/active_prm/dataset/bestofn/min_loss_7b_lr_5e-7_data_unified_auxillary_loss/aime_2024_rollouts_min.pkl"
-    "/u/bjb3az/active_prm/dataset/bestofn/min_loss_7b_lr_5e-7_data_unified_auxillary_loss/aime_2025_rollouts_min.pkl"
-    "/u/bjb3az/active_prm/dataset/bestofn/min_loss_7b_lr_5e-7_data_unified_auxillary_loss/aimo_rollouts_min.pkl"
-    "/u/bjb3az/active_prm/dataset/bestofn/min_loss_7b_lr_5e-7_data_unified_auxillary_loss/math_500_rollouts_min.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/aimo_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/aime_2024_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/aime_2025_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/math_500_rollouts.pkl"
 )
+
+# Aggregation strategy: min, sum, sum_norm, softmin, orm, norm
+SCORE_TYPE="min"
+TEMPERATURE="0.5"
 
 # Loop through each file and run evaluator.py
 for file in "${files[@]}"; do
-    python evaluator.py --file "$file" --sample
+    python evaluator.py --file "$file" --score-type "$SCORE_TYPE" --temperature "$TEMPERATURE" --sample --num-processes 32 --mp-start-method fork
 done

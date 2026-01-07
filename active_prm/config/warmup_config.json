@@ -1,7 +1,7 @@
 {
 
-    "train_micro_batch_size_per_gpu": 2,
-    "gradient_accumulation_steps": 8,
+    "train_micro_batch_size_per_gpu": 16,
+    "gradient_accumulation_steps": 4,
     "optimizer": {
         "type": "AdamW",
         "params": {
@@ -18,14 +18,25 @@
         "enabled": true
     },
     "zero_optimization": {
-        "stage": 2,
+        "stage": 3,
         "contiguous_gradients": true,
         "overlap_comm": true,
         "reduce_scatter": true,
-        "reduce_bucket_size": 5e8,
-        "allgather_bucket_size": 5e8
+        "reduce_bucket_size": 1e8,
+        "allgather_bucket_size": 1e8,
+        "offload_optimizer": {
+            "device": "cpu",
+            "pin_memory": false
+        },
+        "offload_param": {
+            "device": "cpu",
+            "pin_memory": false
+        },
+        "stage3_prefetch_bucket_size": 5e7,
+        "stage3_param_persistence_threshold": 1e5,
+        "stage3_gather_16bit_weights_on_model_save": true
       },
-    "load_from_fp32_weights": true,
+    "load_from_fp32_weights": false,
     "scheduler" : {
         "type" : "WarmupLR",
         "params" : {

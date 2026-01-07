@@ -65,11 +65,11 @@ def calculate_score(probabilities: torch.Tensor, score_type : str, temperature: 
 
         # Ensure we have valid probabilities to work with
         # but if it's vanilla step prm min then we should use softmax across all
+        score = torch.softmax(unpad_probs, dim =-1)
         if unpad_probs.shape[0] == 0:
             score = torch.Tensor(0)
-        unpad_probs = torch.sigmoid(unpad_probs)
         if score_type == 'sum':
-            score = torch.log(unpad_probs[:, 0]).sum()
+            score = torch.exp(torch.log(unpad_probs[:, 0]).sum())
         elif score_type == "orm":
             score = unpad_probs[-1, 0]
         elif score_type == 'sum_norm':
@@ -118,7 +118,7 @@ def check_correctness(inputs: str, answer: str) -> int:
             aggregation_function=max,
             precision=6
         )
-    return verify_func(["\\boxed{" + answer + "}"], [last_boxed_only_string(inputs)])[0]
+    return verify_func(["\\boxed{" + str(answer) + "}"], [last_boxed_only_string(inputs)])[0]
 
 
 def main():
@@ -174,36 +174,26 @@ def main():
         # tensors has shape (n_samples, max_padded_steps, 3)
         
         # Synchronize after distributed generation
-        if torch.distributed.is_initialized():
-            torch.distributed.barrier()
-        
-        # Calculate scores for each tensor
-        if torch.distributed.get_rank() == 0:
-            scores = calculate_score(tensors, args.score_type, args.temperature)
-            # print(scores)
-            print("scores len", len(scores), "input list len", len(inputs_list))
-            for n in num_n:
-                results[n].append(
-                    {
-                        "question": question,
-                        "ground_truth": answer,
-                        "model_answers" : [inp for inp in inputs_list[:min(n, len(inputs_list))]],
-                        "scores": scores[:min(n, len(scores))]
-                    }
-                )
+        scores = calculate_score(tensors, args.score_type, args.temperature)
+        # print(scores)
+        print("scores len", len(scores), "input list len", len(inputs_list))
+        for n in num_n:
+            results[n].append(
+                {
+                    "question": question,
+                    "ground_truth": answer,
+                    "model_answers" : [inp for inp in inputs_list[:min(n, len(inputs_list))]],
+                    "scores": scores[:min(n, len(scores))]
+                }
+            )
         
         # Synchronize after rank 0 processes results
-        if torch.distributed.is_initialized():
-            torch.distributed.barrier()
                 
         # except Exception as e:
         #     print(f"Error processing pair: {e}")
     
     # Synchronize before file I/O
-    if torch.distributed.is_initialized():
-        torch.distributed.barrier()
     
-    if torch.distributed.get_rank() == 0:
         print("interemdiate save of results for later")
         if args.intermediate_save_path is not None:
             os.makedirs(os.path.dirname(args.intermediate_save_path), exist_ok=True)
@@ -224,8 +214,6 @@ def main():
             print(f"Number of correct answers for n={n}: {info[n]}")
     
     # Final synchronization before exit
-    if torch.distributed.is_initialized():
-        torch.distributed.barrier()
 
 if __name__ == "__main__":
     main() 

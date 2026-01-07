@@ -283,11 +283,11 @@ def create_subplot(ax, dataset_name, data, global_color_mapping=None):
             line_color = legacy_custom_colors.get(method, '#000000')
         
         # Add error bands (shadows) with matching color
-        ax.fill_between(x_vals, 
-                       y_vals - y_err, 
-                       y_vals + y_err, 
-                       alpha=0.2, 
-                       color=line_color)
+        # ax.fill_between(x_vals, 
+        #                y_vals - y_err, 
+        #                y_vals + y_err, 
+        #                alpha=0.2, 
+        #                color=line_color)
     
     # Customize the subplot
     ax.set_xlabel('Number of Samples', fontsize=11, fontweight='bold')
@@ -302,11 +302,6 @@ def create_subplot(ax, dataset_name, data, global_color_mapping=None):
     ax.set_xticks(all_x_values)
     ax.set_xticklabels(all_x_values)
     
-    # Customize legend
-    ax.legend(title='Method', title_fontsize=10, fontsize=9, 
-              frameon=True, fancybox=True, shadow=True, 
-              loc='upper left' if 'Pass@k' in df['Method'].values else 'lower right')
-    
     # Calculate appropriate y-axis limits considering error bars
     y_min = (df['Performance Score'] - df['Std Dev']).min() - 0.02
     y_max = (df['Performance Score'] + df['Std Dev']).max() + 0.02
@@ -320,7 +315,7 @@ def create_subplot(ax, dataset_name, data, global_color_mapping=None):
     
     return df  # Return the dataframe for performance summary
 
-def create_grid_plot(datasets):
+def create_grid_plot(datasets, file_name):
     """Create a grid of subplots for all datasets."""
     import math
     
@@ -382,20 +377,32 @@ def create_grid_plot(datasets):
     for i in range(num_datasets, len(axes)):
         axes[i].set_visible(False)
     
+    # Create a single legend outside the subplots
+    # Get handles and labels from the first subplot
+    handles, labels = axes[0].get_legend_handles_labels()
+    
     # Create filename with only model names
     model_names_sorted = sorted(all_methods)
     model_names_str = "_vs_".join([name.replace(" ", "_").replace("/", "_") for name in model_names_sorted])
     
     # Set overall title with model names only
     model_names_display = " vs ".join(sorted(all_methods))
-    fig.suptitle(f'{model_names_display}', 
-                 fontsize=16, fontweight='bold', y=0.96)
+    # fig.suptitle(f'Best of N performance of different methods', 
+    #              fontsize=16, fontweight='bold', y=0.98)
+    
+    # Add a single legend below the subplots
+    fig.legend(handles, labels, loc='lower center', ncol=min(len(labels), 5), 
+               bbox_to_anchor=(0.5, -0.02), fontsize=10, frameon=True, 
+               fancybox=True, shadow=True, title='Method', title_fontsize=11)
     
     plt.tight_layout()
-    plt.subplots_adjust(top=0.88)  # Make more room for suptitle to avoid overlap
+    plt.subplots_adjust(top=0.95, bottom=0.08)  # Make room for suptitle and legend
     
     # Save the plot
-    output_path = f'/u/bjb3az/active_prm/{model_names_str}_grid_comparison.png'
+    if not file_name:
+        output_path = f'/u/bjb3az/active_prm/{model_names_str}_grid_comparison.png'
+    else:
+        output_path = file_name
     plt.savefig(output_path, dpi=300, bbox_inches='tight', facecolor='white', edgecolor='none')
     plt.show()
     
@@ -431,7 +438,7 @@ Examples:
     
     parser.add_argument('--json_files', nargs='*', 
                        help='Model JSON files created by outputs.py (if not specified, uses hardcoded data)')
-    
+    parser.add_argument("--file_name", default="", help="file name")
     args = parser.parse_args()
     
     # Determine data source
@@ -450,7 +457,7 @@ Examples:
     # Main execution: create grid plot with all datasets
     print("Creating performance comparison grid plot for all datasets...\n")
     
-    output_file = create_grid_plot(datasets)
+    output_file = create_grid_plot(datasets, args.file_name)
     if output_file:
         print(f"\nGrid plot completed! Saved file: {output_file}")
     else:

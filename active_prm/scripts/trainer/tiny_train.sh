@@ -25,9 +25,9 @@ output_dir=/scratch/bjb3az/active_prm/models/orm/
 # module load cuda/12.8.0
 TOKENIZERS_PARALLELISM=false deepspeed offline_train.py  \
     --config_path /u/bjb3az/active_prm/active_prm/config/warmup_config.json \
-    --model_path /localtmp/models/Qwen2.5-Math-7B-PRM-Single/ \
+    --model_path /localtmp/models/Qwen2.5-Math-7B-Prm-Three/\
     --data_path /u/bjb3az/active_prm/dataset/openthoughts_rollouts_labelled_qwen7b_unified \
-    --output_path /localtmp/models/min_loss_7b_lr_5e-7_data_unified_auxillary_loss/   \
+    --output_path /localtmp/models/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3/    \
     --traj_path /u/bjb3az/active_prm/dataset/openthoughts_rollouts_labelled_qwen7b_unified \
     --num_points -1 \
     --k1 1.0 \
@@ -36,7 +36,11 @@ TOKENIZERS_PARALLELISM=false deepspeed offline_train.py  \
     --vanilla \
     --agg min \
     --temperature 1e-5 \
-    --traj_loss
+    --traj_loss \
+    --epochs 1 \
+    --include_contrastive \
+    --contrastive_margin 0.3 \
+    --contrastive_lambda 0.3 
 
 # module load cuda/12.4.1
 

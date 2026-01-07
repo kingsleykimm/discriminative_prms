@@ -2,7 +2,6 @@ import os
 import sys
 import re
 from typing import Tuple
-
 # Add the parent directory to sys.path to allow direct execution
 
 import numpy as np
@@ -64,7 +63,7 @@ def modified_predict(logit_preds : torch.Tensor, threshold):
 
 def one_head_predict(logit_preds : torch.Tensor, threshold):
     # preds = logit_preds[logit_preds.any(dim=1)]
-    values = logit_preds[:, 0] < threshold # so this will be 1s and 0s
+    values = logit_preds[:, 0]  < threshold # so this will be 1s and 0s
     pos = values.nonzero(as_tuple=True)[0]
     if pos.numel() == 0:
         return -1
@@ -99,6 +98,7 @@ def prm_vllm(reward_model_path, subsets="gsm8k,math,olympiadbench,omnimath", rat
     llm = LLM(model=reward_model_path,
               runner="pooling",
               enforce_eager=True,
+              distributed_executor_backend="mp",
               max_model_len=4096,
               tensor_parallel_size=1,
               gpu_memory_utilization=0.75,
@@ -106,6 +106,7 @@ def prm_vllm(reward_model_path, subsets="gsm8k,math,olympiadbench,omnimath", rat
               pooler_config={
                 "pooling_type" : "STEP",
                 "step_tag_id" : 151651, 
+                "softmax" : "true",
               },
               hf_overrides = {
                 "num_labels" : 3,

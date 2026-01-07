@@ -1,14 +1,144 @@
+import os
+# Limit OpenMP threads to prevent resource exhaustion in distributed training
+os.environ.setdefault("OMP_NUM_THREADS", "4")
+os.environ.setdefault("MKL_NUM_THREADS", "4")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
 import deepspeed
 from deepspeed import comm
 import pickle as pkl
 import fire
 import torch
+import wandb
 import random
 import tqdm
 from argparse import ArgumentParser
 from typing import List
+from torch.utils.data import Sampler
 from prm_modelling.modeling_qwen2_rm import Qwen2ForProcessRewardModel, Qwen2Config
 from dataset import PRMDataset, PRMCollator
+
+
+class BalancedBatchSampler(Sampler):
+    """
+    Distributed-aware sampler that ensures each batch has at least one correct and one incorrect sample.
+    Useful for contrastive learning methods.
+    """
+    def __init__(self, dataset, batch_size: int, drop_last: bool = True,
+                 rank: int = None, world_size: int = None, seed: int = 42):
+        self.dataset = dataset
+        self.batch_size = batch_size
+        self.drop_last = drop_last
+        self.seed = seed
+        self.epoch = 0
+
+        # Get distributed info
+        if rank is None:
+            self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+        else:
+            self.rank = rank
+        if world_size is None:
+            self.world_size = torch.distributed.get_world_size() if torch.distributed.is_initialized() else 1
+        else:
+            self.world_size = world_size
+
+        # Pre-compute indices for correct and incorrect samples
+        # Use the underlying HF dataset for faster access
+        self.correct_indices = []
+        self.incorrect_indices = []
+
+        hf_dataset = dataset.dataset if hasattr(dataset, 'dataset') else dataset
+        for idx in range(len(hf_dataset)):
+            if hf_dataset[idx]['correct']:
+                self.correct_indices.append(idx)
+            else:
+                self.incorrect_indices.append(idx)
+
+        if self.rank == 0:
+            print(f"BalancedBatchSampler: {len(self.correct_indices)} correct, {len(self.incorrect_indices)} incorrect samples")
+
+    def set_epoch(self, epoch: int):
+        """Set epoch for reproducible shuffling across epochs."""
+        self.epoch = epoch
+
+    def __iter__(self):
+        # Set seed based on epoch for reproducibility
+        g = torch.Generator()
+        g.manual_seed(self.seed + self.epoch)
+
+        # Shuffle indices
+        correct_perm = torch.randperm(len(self.correct_indices), generator=g)
+        incorrect_perm = torch.randperm(len(self.incorrect_indices), generator=g)
+
+        shuffled_correct = [self.correct_indices[i] for i in correct_perm.tolist()]
+        shuffled_incorrect = [self.incorrect_indices[i] for i in incorrect_perm.tolist()]
+
+        # Ensure at least 1 of each type per batch
+        min_correct = max(1, self.batch_size // 4) # this is actually world_size, should be modified accordingly
+        min_incorrect = max(1, self.batch_size // 4)
+
+        batches = []
+        correct_ptr = 0
+        incorrect_ptr = 0
+
+        while correct_ptr < len(shuffled_correct) or incorrect_ptr < len(shuffled_incorrect):
+            batch = []
+
+            # Add minimum correct samples
+            for _ in range(min_correct):
+                if correct_ptr < len(shuffled_correct):
+                    batch.append(shuffled_correct[correct_ptr])
+                    correct_ptr += 1
+                elif incorrect_ptr < len(shuffled_incorrect):
+                    batch.append(shuffled_incorrect[incorrect_ptr])
+                    incorrect_ptr += 1
+
+            # Add minimum incorrect samples
+            for _ in range(min_incorrect):
+                if incorrect_ptr < len(shuffled_incorrect):
+                    batch.append(shuffled_incorrect[incorrect_ptr])
+                    incorrect_ptr += 1
+                elif correct_ptr < len(shuffled_correct):
+                    batch.append(shuffled_correct[correct_ptr])
+                    correct_ptr += 1
+
+            # Fill rest of batch
+            remaining = self.batch_size - len(batch)
+            for _ in range(remaining):
+                # Alternate between correct and incorrect
+                if correct_ptr < len(shuffled_correct) and incorrect_ptr < len(shuffled_incorrect):
+                    if random.random() < 0.5:
+                        batch.append(shuffled_correct[correct_ptr])
+                        correct_ptr += 1
+                    else:
+                        batch.append(shuffled_incorrect[incorrect_ptr])
+                        incorrect_ptr += 1
+                elif correct_ptr < len(shuffled_correct):
+                    batch.append(shuffled_correct[correct_ptr])
+                    correct_ptr += 1
+                elif incorrect_ptr < len(shuffled_incorrect):
+                    batch.append(shuffled_incorrect[incorrect_ptr])
+                    incorrect_ptr += 1
+                else:
+                    break
+
+            if len(batch) == self.batch_size:
+                random.shuffle(batch)
+                batches.append(batch)
+            elif not self.drop_last and len(batch) >= 2:  # Need at least 2 for contrastive
+                random.shuffle(batch)
+                batches.append(batch)
+
+        # Distribute batches across ranks
+        batches_for_rank = batches[self.rank::self.world_size]
+
+        for batch in batches_for_rank:
+            yield batch
+
+    def __len__(self):
+        total_samples = len(self.correct_indices) + len(self.incorrect_indices)
+        num_batches = total_samples // self.batch_size if self.drop_last else (total_samples + self.batch_size - 1) // self.batch_size
+        return num_batches // self.world_size
 from transformers import AutoTokenizer
 from torch.utils.data import Dataset
 from datasets import load_dataset
@@ -69,11 +199,17 @@ def active_prm_entrypoint(
     temperature : float = 1.0,
     ):
     torch.manual_seed(seed)
-    with deepspeed.zero.Init():
-        model = Qwen2ForProcessRewardModel.from_pretrained(
+    config = Qwen2Config.from_pretrained(model_path)
+    config.use_cache = False
+    config._attn_implementation = "flash_attention_2"
+    model = Qwen2ForProcessRewardModel.from_pretrained(
         model_path,
-        low_cpu_mem_usage=False,
+        config=config,
+        torch_dtype=torch.bfloat16,
+        attn_implementation="flash_attention_2",
+        low_cpu_mem_usage=True,
     )
+    model.gradient_checkpointing_enable()
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     tsdict = pkl.load(open(data_path, "rb")) # will come in the form of k1,k2,k3 tensordict
     
@@ -130,13 +266,14 @@ def active_prm_entrypoint(
     dataset = TinyDataset(input_li, label_li) 
     collator = PRMCollator(tokenizer, max_length=-1, label_type='labels')
     model_engine, _, dataloader, _ = deepspeed.initialize(
-        model=model, 
-        config=config_path, 
+        model=model,
+        config=config_path,
         model_parameters=model.parameters(),
         training_data=dataset,
         collate_fn=collator,
         distributed_port=29520,
         )
+    model_engine.module.model.gradient_checkpointing = True
     client_sd = {}
     for step, batch in enumerate(tqdm.tqdm(dataloader)):
         input_ids, attention_mask, labels = batch['input_ids'], batch['attention_mask'], batch['labels']
@@ -146,13 +283,20 @@ def active_prm_entrypoint(
         loss = model_engine(input_ids=input_ids, attention_mask=attention_mask, labels=labels, return_dict=True).loss
         model_engine.backward(loss)
         model_engine.step()
-        # if step % save_interval == 0:
-        #     client_sd['step'] = step
-        #     ckpt_id = loss.item()
-        #     model_engine.save_checkpoint(output_path, ckpt_id, client_sd=client_sd)
+        if comm.get_rank() == 0:
+            wandb.log({"train_loss": loss.item(), "step": step})
+        if step % 10 == 0:
+            torch.cuda.empty_cache()
+
+    # Save model using DeepSpeed's ZeRO-3 compatible method
     if comm.get_rank() == 0:
-        lean_state_dict = deepspeed.checkpoint.utils.clone_tensors_for_torch_save(model_engine.module.state_dict())
-        model.save_pretrained(save_directory=output_path, state_dict=lean_state_dict, safe_serialization=True)
+        os.makedirs(output_path, exist_ok=True)
+    torch.distributed.barrier()
+
+    success = model_engine.save_16bit_model(output_path, save_filename="model.safetensors")
+    if success and comm.get_rank() == 0:
+        model.config.save_pretrained(output_path)
+        tokenizer.save_pretrained(output_path)
 
 def make_collate_fn(tokenizer, step_token, binary):
     # Use batch_encode_plus to tokenize the batch of questions
@@ -213,9 +357,9 @@ def make_collate_fn(tokenizer, step_token, binary):
     return collate_fn
 
 def vanilla_prm_entrypoint(
-    config_path : str, 
-    model_path : str, 
-    data_path : str, 
+    config_path : str,
+    model_path : str,
+    data_path : str,
     output_path : str,
     num_points : int = -1,
     resume_index : int = 0,
@@ -223,49 +367,122 @@ def vanilla_prm_entrypoint(
     traj_loss : bool = False,
     aggregation : str = 'prod',
     orm : bool = False,
+    alpha : float = 1.0,
     temperature : float = 1.0,
+    num_epochs : float = 1,
+    balanced_batches : bool = False,
+    include_contrastive : bool = False,
+    contrastive_margin : float = 0.1,
+    contrastive_lambda : float = 1.0,
     ):
     torch.manual_seed(42)
-    # config = Qwen2Config.from_pretrained(model_path)
-    # with deepspeed.zero.Init():
     config = Qwen2Config.from_pretrained(model_path)
-    model = Qwen2ForProcessRewardModel.from_pretrained(model_path, torch_dtype=torch.bfloat16)
-        # model = Qwen2ForProcessRewardModel(config)
+    config.use_cache = False  # Required for gradient checkpointing
+    config._attn_implementation = "flash_attention_2"
+    with deepspeed.zero.Init():
+        model = Qwen2ForProcessRewardModel(config)
+    model.gradient_checkpointing_enable()
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     dataset = PRMDataset(data_path, tokenizer=tokenizer, split='train', num_points=num_points, start_ind=resume_index)
     step_token_id = tokenizer("<extra_0>").input_ids[0]
+    collate_fn = make_collate_fn(tokenizer, step_token_id, binary)
 
+    # Load DeepSpeed config to get batch size
+    import json
+    with open(config_path, 'r') as f:
+        ds_config = json.load(f)
+    micro_batch_size = ds_config.get('train_micro_batch_size_per_gpu', 1)
 
-    # Find max sequence length between trajectory and step inputs
-    model_engine, _, dataloader, _ = deepspeed.initialize( 
-        model=model, 
-        config=config_path, 
-        model_parameters=model.parameters(),
-        training_data=dataset.dataset,
-        collate_fn=make_collate_fn(tokenizer, step_token_id, binary),
-        distributed_port=29510,
+    batch_sampler = None
+    if balanced_batches:
+        # Create custom dataloader with balanced batch sampler
+        from torch.utils.data import DataLoader
+        batch_sampler = BalancedBatchSampler(dataset, batch_size=micro_batch_size, drop_last=True)
+        dataloader = DataLoader(
+            dataset,
+            batch_sampler=batch_sampler,
+            collate_fn=collate_fn,
+            num_workers=0,
+            pin_memory=True,
         )
+        model_engine, _, _, _ = deepspeed.initialize(
+            model=model,
+            config=config_path,
+            model_parameters=model.parameters(),
+            distributed_port=29510,
+        )
+    else:
+        model_engine, _, dataloader, _ = deepspeed.initialize(
+            model=model,
+            config=config_path,
+            model_parameters=model.parameters(),
+            training_data=dataset.dataset,
+            collate_fn=collate_fn,
+            distributed_port=29510,
+        )
+
+    # Enable gradient checkpointing after DeepSpeed init (when weights are materialized)
+    model_engine.module.model.gradient_checkpointing = True
     client_sd = {}
-    for step, batch in enumerate(tqdm.tqdm(dataloader)):
-        if batch is None:
-            continue
-        input_ids, attention_mask, labels, correct = batch['input_ids'], batch['attention_mask'], batch['labels'], batch['correct']
-        input_ids = input_ids.to('cuda')
-        attention_mask = attention_mask.to('cuda')
-        labels = labels.to('cuda')
-        correct = correct.to('cuda')
-        loss = model_engine(input_ids=input_ids, attention_mask=attention_mask, labels=labels, return_dict=True, traj_loss=traj_loss, correctness=correct, aggregation=aggregation, orm=orm, temperature=temperature).loss
-        model_engine.backward(loss)
-        model_engine.step()
-        # if step % save_interval == 0:
+    total_steps = int(len(dataloader) * num_epochs)
+    current_step = 0
+
+    for epoch in range(int(num_epochs) + 1):
+        # Update sampler epoch for proper shuffling
+        if batch_sampler is not None:
+            batch_sampler.set_epoch(epoch)
+        for step, batch in enumerate(tqdm.tqdm(dataloader)):
+            if current_step >= total_steps:
+                break
+            if batch is None:
+                continue
+            input_ids, attention_mask, labels, correct = batch['input_ids'], batch['attention_mask'], batch['labels'], batch['correct']
+            input_ids = input_ids.to('cuda')
+            attention_mask = attention_mask.to('cuda')
+            labels = labels.to('cuda')
+            correct = correct.to('cuda')
+            loss = model_engine(input_ids=input_ids, attention_mask=attention_mask, labels=labels, return_dict=True, traj_loss=traj_loss, correctness=correct, aggregation=aggregation, alpha=alpha, orm=orm, temperature=temperature, include_contrastive=include_contrastive, contrastive_margin=contrastive_margin, contrastive_lambda=contrastive_lambda).loss
+            model_engine.backward(loss)
+            model_engine.step()
+            current_step += 1
+            if torch.distributed.get_rank() == 0:
+                wandb.log({"train_loss": loss.item(), "step": current_step})
+            # if current_step % 25 == 0:
+            #     torch.cuda.empty_cache()
+            # if step % save_interval == 0:
         #     client_sd['step'] = step
         #     ckpt_id = loss.item()
-    with deepspeed.zero.GatheredParameters(model.parameters(), modifier_rank=0):
-        if torch.distributed.get_rank() == 0:
-            model.save_pretrained(output_path)
-    # lean_state_dict = deepspeed.checkpoint.utils.clone_tensors_for_torch_save(model_engine.module.state_dict())
-    # if comm.get_rank() == 0:
-    #     model.save_pretrained(save_directory=output_path, state_dict=lean_state_dict, safe_serialization=True)
+
+    # Save model using DeepSpeed checkpoint then convert to safetensors
+    # This is more reliable for ZeRO-3 with large models than save_16bit_model
+    if torch.distributed.get_rank() == 0:
+        os.makedirs(output_path, exist_ok=True)
+    torch.distributed.barrier()
+
+    # Save DeepSpeed checkpoint (handles ZeRO-3 partitions properly)
+    checkpoint_dir = os.path.join(output_path, "checkpoint")
+    model_engine.save_checkpoint(checkpoint_dir, tag="final")
+    torch.distributed.barrier()
+
+    # Convert ZeRO checkpoint to fp16 model on rank 0
+    # if torch.distributed.get_rank() == 0:
+    #     from deepspeed.utils.zero_to_fp32 import convert_zero_checkpoint_to_fp32_state_dict
+
+    #     # Get the state dict from ZeRO checkpoint
+    #     state_dict = convert_zero_checkpoint_to_fp32_state_dict(checkpoint_dir, tag="final")
+
+    #     # Convert to bf16 and save as safetensors
+    #     from safetensors.torch import save_file
+    #     bf16_state_dict = {k: v.to(torch.bfloat16) for k, v in state_dict.items()}
+    #     save_file(bf16_state_dict, os.path.join(output_path, "model.safetensors"))
+
+    #     # Save config and tokenizer
+    #     model.config.save_pretrained(output_path)
+    #     tokenizer.save_pretrained(output_path)
+
+    #     # Clean up checkpoint directory to save space
+    #     import shutil
+    #     shutil.rmtree(checkpoint_dir, ignore_errors=True)
     
 class CombinedDataset(Dataset):
     def __init__(self, step_inputs: List[str], step_labels: List[int], traj_dataset: Dataset):
@@ -421,35 +638,41 @@ def combined_loss(
     aggregation : str = 'prod',
     temperature : float = 1.0,
 ):
-    with deepspeed.zero.Init():
-        model = Qwen2ForProcessRewardModel.from_pretrained(
+    config = Qwen2Config.from_pretrained(model_path)
+    config.use_cache = False
+    config._attn_implementation = "flash_attention_2"
+    model = Qwen2ForProcessRewardModel.from_pretrained(
         model_path,
-        low_cpu_mem_usage=False,
+        config=config,
+        torch_dtype=torch.bfloat16,
+        attn_implementation="flash_attention_2",
+        low_cpu_mem_usage=True,
     )
+    model.gradient_checkpointing_enable()
     tokenizer = AutoTokenizer.from_pretrained(model_path)
-    
+
     # Load trajectory dataset
-    # traj_dataset = PRMDataset(traj_dataset_path, tokenizer=tokenizer, split='train')
     traj_dataset = load_dataset(traj_dataset_path, split='train')
-    
+
     # Create combined dataset
     combined_dataset = CombinedDataset(step_inputs, step_labels, traj_dataset)
-    
+
     # Get step token for collate function
     step_token_id = tokenizer("<extra_0>").input_ids[0]
-    
+
     # Create unified collate function
     unified_collate = make_unified_collate_fn(tokenizer, step_token_id, binary=False)
-    
-    model_engine, _, dataloader, _ = deepspeed.initialize( 
-        model=model, 
+
+    model_engine, _, dataloader, _ = deepspeed.initialize(
+        model=model,
         config=config_path,
         model_parameters=model.parameters(),
         training_data=combined_dataset,
         collate_fn=unified_collate,
         distributed_port=29510,
         )
-    
+    model_engine.module.model.gradient_checkpointing = True
+
     for step, batch in enumerate(tqdm.tqdm(dataloader)):
         step_input_ids, step_attention_mask, step_labels = batch['step_input_ids'], batch['step_attention_mask'], batch['step_labels']
         traj_input_ids, traj_attention_mask, traj_labels, traj_correct = batch['traj_input_ids'], batch['traj_attention_mask'], batch['traj_labels'], batch['traj_correct']
@@ -465,11 +688,28 @@ def combined_loss(
         traj_loss = model_engine(input_ids=traj_input_ids, attention_mask=traj_attention_mask, labels=traj_labels, return_dict=True, traj_loss=True, aggregation=aggregation, correctness=traj_correct, temperature=temperature).loss
 
         # implement PCGrad here
-        model_engine.backward(step_loss + 1.2 * traj_loss)
+        total_loss = step_loss + 1.2 * traj_loss
+        model_engine.backward(total_loss)
         model_engine.step()
-    lean_state_dict = deepspeed.checkpoint.utils.clone_tensors_for_torch_save(model_engine.module.state_dict())
+        if comm.get_rank() == 0:
+            wandb.log({
+                "train_loss": total_loss.item(),
+                "step_loss": step_loss.item(),
+                "traj_loss": traj_loss.item(),
+                "step": step
+            })
+        if step % 10 == 0:
+            torch.cuda.empty_cache()
+
+    # Save model using DeepSpeed's ZeRO-3 compatible method
     if comm.get_rank() == 0:
-        model.save_pretrained(save_directory=output_path, state_dict=lean_state_dict, safe_serialization=True)
+        os.makedirs(output_path, exist_ok=True)
+    torch.distributed.barrier()
+
+    success = model_engine.save_16bit_model(output_path, save_filename="model.safetensors")
+    if success and comm.get_rank() == 0:
+        model.config.save_pretrained(output_path)
+        tokenizer.save_pretrained(output_path)
 
 
 
@@ -494,7 +734,13 @@ if __name__ == '__main__':
     parser.add_argument('--traj_loss', action="store_true")
     parser.add_argument('--agg', type=str, default='prod')
     parser.add_argument('--orm', action="store_true")
+    parser.add_argument('--alpha', type=float, default=1.0)
     parser.add_argument('--temperature', type=float, default=1.0)
+    parser.add_argument('--epochs', type = float, default = 1)
+    parser.add_argument('--include_contrastive', action="store_true")
+    parser.add_argument('--contrastive_margin', type=float, default=0.1)
+    parser.add_argument('--contrastive_lambda', type=float, default=1.0)
+    parser.add_argument('--balanced_batches', action="store_true")
     args = parser.parse_args()
     if args.vanilla:
         vanilla_prm_entrypoint(
@@ -508,8 +754,13 @@ if __name__ == '__main__':
         traj_loss=args.traj_loss,
         aggregation=args.agg,
         orm=args.orm,
+        alpha=args.alpha,
         temperature=args.temperature,
-    )
+        num_epochs = args.epochs,
+        include_contrastive = args.include_contrastive,
+        contrastive_margin = args.contrastive_margin,
+        contrastive_lambda = args.contrastive_lambda,
+        balanced_batches = args.balanced_batches)
     else:
         active_prm_entrypoint(
             config_path=args.config_path,
