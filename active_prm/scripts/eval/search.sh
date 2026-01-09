@@ -9,10 +9,10 @@
 
 # List of pickle files to evaluate (containing raw probabilities from bon.py)
 files=(
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3/aimo_rollouts.pkl"
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3/aime_2024_rollouts.pkl"
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3/aime_2025_rollouts.pkl"
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3/math_500_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_second_stage_alpha_0.25/aimo_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_second_stage_alpha_0.25/aime_2024_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_second_stage_alpha_0.25/aime_2025_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_second_stage_alpha_0.25/math_500_rollouts.pkl"
 )
 
 # Aggregation strategy: min, sum, sum_norm, softmin, orm, norm
@@ -21,5 +21,5 @@ TEMPERATURE="0.5"
 
 # Loop through each file and run evaluator.py
 for file in "${files[@]}"; do
-    python evaluator.py --file "$file" --score-type "$SCORE_TYPE" --temperature "$TEMPERATURE" --sample --num-processes 32 --mp-start-method fork
+    python evaluator.py --file "$file" --score-type "$SCORE_TYPE" --temperature "$TEMPERATURE" --sample --num-processes 4 
 done

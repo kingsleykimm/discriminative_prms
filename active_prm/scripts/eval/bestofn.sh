@@ -9,7 +9,8 @@ nvidia-smi
 dataset_paths=(
 
     # /scratch/bjb3az/active_prm/dataset/bestofn/numinamath_cot/processed.parquet
-
+    /localtmp/bestofn/aimo_rollouts/processed.parquet
+    /localtmp/bestofn/aime_2025_rollouts/processed.parquet
     /localtmp/bestofn/math_500_rollouts/processed.parquet
     /localtmp/bestofn/aime_2024_rollouts/processed.parquet
     # Add more dataset paths here as needed
@@ -17,7 +18,7 @@ dataset_paths=(
 )
 
 model_paths=(
-    /localtmp/models/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive
+    /localtmp/models/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3
         # /scratch/bjb3az/active_prm/models/prod_loss_filtered
     # /scratch/bjb3az/active_prm/models/traj_loss
     # /scratch/bjb3az/active_prm/models/ours_full
@@ -33,7 +34,7 @@ model_paths=(
 )
 
 intermediate_save_base_paths=(
-    /localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive
+    /localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3
     # /u/bjb3az/active_prm/dataset/bestofn/traj_loss_7b_min_logit
     # /scratch/bjb3az/active_prm/dataset/bestofn/traj_loss
     # /scratch/bjb3az/active_prm/dataset/bestofn/ours_full
@@ -62,10 +63,10 @@ done
 
 # Example files to evaluate (update paths as needed)
 files=(
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/aimo_rollouts.pkl"
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/aime_2024_rollouts.pkl"
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/aime_2025_rollouts.pkl"
-    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive/math_500_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3/aimo_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3/aime_2024_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3/aime_2025_rollouts.pkl"
+    "/localtmp/bestofn/min_loss_7b_lr_5e-7_pos_0.35_three_contrastive_mrg_0.3_lmb_0.3/math_500_rollouts.pkl"
 )
 
 # Aggregation strategy: min, sum, sum_norm, softmin, orm, norm
@@ -74,5 +75,5 @@ TEMPERATURE="0.5"
 
 # Loop through each file and run evaluator.py
 for file in "${files[@]}"; do
-    python evaluator.py --file "$file" --score-type "$SCORE_TYPE" --temperature "$TEMPERATURE" --sample --num-processes 32 --mp-start-method fork
+    python evaluator.py --file "$file" --score-type "$SCORE_TYPE" --temperature "$TEMPERATURE" --sample --num-processes 16 --mp-start-method fork
 done
