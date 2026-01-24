@@ -1562,7 +1562,7 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
         super().__init__(config)
         print(config)
         self.model = Qwen2Model(config)
-        self.num_labels = 3
+        self.num_labels = config.num_labels
         self.score = nn.Sequential(
             nn.Linear(config.hidden_size, config.hidden_size),
             nn.ReLU(),
@@ -1630,31 +1630,45 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
             correctness = torch.where(none_mask, torch.zeros_like(correctness), correctness).float()
         # output shape: (batch_size, seq_len, num_labels)
         loss = None
+        num_classes = logits.shape[-1]
+
         if labels is not None:
-            # print(labels.shape, labels):
+
+            # print(labels.shape, labels)
             loss_fct = CrossEntropyLoss()
             if traj_loss:
                 # Apply softmax to all logits
                 if aggregation == 'softmin': # reduce across sequence dimension softmin
-                    p0 = torch.softmax(logits, dim=-1)[..., 0]  # (B, L) first-class probability
+                    if num_classes > 1:
+                        p0 = torch.softmax(logits, dim=-1)[..., 0]  # (B, L) first-class probability
+                    else:
+                        p0 = torch.sigmoid(logits[..., 0])  # (B, L) probability
                     valid_mask = (labels != -100)
-                    p0 = torch.where(valid_mask, p0, torch.full_like(p0, 1.0))
-                    reward_lengths = valid_mask.sum(dim=1)  # (B,)
+                    reward_lengths = valid_mask.sum(dim=1).clamp_min(1)  # (B,)
 
-                    # softmin reduce over sequence (length-normalized)
+                    # softmin reduce over sequence (length-normalized), ignore invalid tokens
+                    masked_scores = torch.where(
+                        valid_mask,
+                        -p0 / temperature,
+                        torch.full_like(p0, float("-inf")),
+                    )
                     agg = -temperature * (
-                        torch.logsumexp(-p0 / temperature, dim=1) - torch.log(reward_lengths)
+                        torch.logsumexp(masked_scores, dim=1) - torch.log(reward_lengths)
                     )  # (B,)
                     eps = 1e-8
                     agg = torch.clamp(agg, eps, 1 - eps)
+                    # print("agg", agg.shape)
                     # softmin_score = torch.sigmoid(agg)  # (B,)
-                    loss = -torch.mean(
-                        correctness * torch.log(agg) +
-                        (1 - correctness) * torch.log(1 - agg)
-                    )
+                    if num_classes > 1:
+                        loss = -torch.mean(
+                            correctness * torch.log(agg) +
+                            (1 - correctness) * torch.log(1 - agg)
+                        )
+                    else:
+                        loss = torch.nn.functional.binary_cross_entropy(agg, correctness)
                 else:
                     # probs = torch.softmax(logits, dim=-1)  # (batch_size, max_seq_len, 3)
-                    num_classes = logits.shape[-1]
+                    # print("num_classes", num_classes)
                     if num_classes > 1:
                         probs = torch.softmax(logits, dim=-1)
                     else:
@@ -1683,6 +1697,7 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                         # prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
                         pos_weight = 0.35
                         if num_classes == 1:
+                            
                             prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
                             pos_weight = torch.tensor(0.35, device=prob_class_0_masked.device)
                             sum_reduce = torch.sum(prob_class_0_masked, dim = -1) / valid_mask.sum(dim = -1)
@@ -1710,20 +1725,20 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                             loss = torch.nn.functional.binary_cross_entropy_with_logits(min_reduce_values, correctness)
                             chosen_values = logits[torch.arange(logits.shape[0], device=logits.device), min_reduce_indices] # shape (batch_size, num_labels)
                             chosen_values = chosen_values.sigmoid()
-                            entropy = -(torch.log(chosen_values + 1e-7) * chosen_values + torch.log(1 - chosen_values + 1e-7) * (1-chosen_values))
-                            loss -= entropy.mean()
+                            # entropy = -(torch.log(chosen_values + 1e-7) * chosen_values + torch.log(1 - chosen_values + 1e-7) * (1-chosen_values))
+                            # loss -= entropy.mean()
                         else:
                             # print("Multi head case")
-                            prob_class_2 = probs[:, :, 2]  # incorrect probability
-                            prob_class_2_masked = torch.where(valid_mask, prob_class_2, float("-inf"))
-                            max_incorrect = torch.max(prob_class_2_masked, dim=-1).values
+                            # prob_class_2 = probs[:, :, 2]  # incorrect probability
+                            # prob_class_2_masked = torch.where(valid_mask, prob_class_2, float("-inf"))
+                            # max_incorrect = torch.max(prob_class_2_masked, dim=-1).values
                             
                             # Loss for correct head (min aggregation)
                             loss = -1 * torch.mean(
-                                0.35 * correctness * torch.log(min_reduce_values + eps) + 
+                                pos_weight * correctness * torch.log(min_reduce_values + eps) + 
                                 (1 - correctness) * torch.log(1 - min_reduce_values + eps)
                             )
-                            
+
                             # Loss for incorrect head (max aggregation) - symmetric
                             # loss_incorrect = -1 * torch.mean(
                             #     (1 - correctness) * torch.log(max_incorrect + eps) +  # incorrect traj -> push up
@@ -1772,6 +1787,72 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                             )
                             loss = torch.where(correctness == 1, min_loss, prod_loss).mean()
 
+                    elif aggregation == "experimental":
+                        valid_mask = (labels != -100)
+                        eps = 1e-8
+                        pos_weight = 0.35
+                        
+                        # Get min probability for each trajectory (used for correct trajectories and fallback)
+                        prob_class_0_masked = torch.where(valid_mask, prob_class_0, float("inf"))
+                        min_reduce = torch.min(prob_class_0_masked, dim=-1)
+                        min_reduce_values = min_reduce.values
+                        
+                        # For incorrect trajectories, find the first step with label 2
+                        label_2_mask = (labels == 2)
+                        has_label_2 = label_2_mask.any(dim=-1)  # (batch_size,)
+                        
+                        # Get index of first label 2 (argmax returns first True position)
+                        first_label_2_idx = label_2_mask.long().argmax(dim=-1)  # (batch_size,)
+                        
+                        # Get the probability at the first label 2 position
+                        batch_indices = torch.arange(prob_class_0.size(0), device=prob_class_0.device)
+                        first_incorrect_prob = prob_class_0[batch_indices, first_label_2_idx]  # (batch_size,)
+                        
+                        if num_classes == 1:
+                            # Single class (sigmoid output)
+                            # For incorrect trajectories with label 2: use first incorrect step
+                            # For incorrect trajectories without label 2: fall back to min probability
+                            # For correct trajectories: use min probability
+                            incorrect_uses_first = (correctness == 0) & has_label_2
+                            selected_prob = torch.where(incorrect_uses_first, first_incorrect_prob, min_reduce_values)
+                            loss = torch.nn.functional.binary_cross_entropy_with_logits(selected_prob, correctness)
+                        else:
+                            # Multi-class case
+                            # For incorrect trajectories: use first_incorrect_prob if label 2 exists, else min
+                            selected_prob_incorrect = torch.where(has_label_2, first_incorrect_prob, min_reduce_values)
+                            
+                            # Loss: correct traj -> push up min prob, incorrect traj -> push down selected prob
+                            loss = -1 * torch.mean(
+                                pos_weight * correctness * torch.log(min_reduce_values + eps) + 
+                                (1 - correctness) * torch.log(1 - selected_prob_incorrect + eps)
+                            )
+
+                    elif aggregation == "minmax":
+                        valid_mask = (labels != -100)
+                        eps = 1e-8
+                        pos_weight = 0.35
+                        
+                        # Min aggregation (for incorrect trajectories)
+                        prob_class_0_masked_min = torch.where(valid_mask, prob_class_0, float("inf"))
+                        min_reduce_values = torch.min(prob_class_0_masked_min, dim=-1).values
+                        
+                        # Max aggregation (for correct trajectories)
+                        prob_class_0_masked_max = torch.where(valid_mask, prob_class_0, float("-inf"))
+                        max_reduce_values = torch.max(prob_class_0_masked_max, dim=-1).values
+                        
+                        if num_classes == 1:
+                            # Single class (sigmoid output)
+                            # Correct: use max prob (target = 1), Incorrect: use min prob (target = 0)
+                            selected_prob = torch.where(correctness == 1, max_reduce_values, min_reduce_values)
+                            loss = torch.nn.functional.binary_cross_entropy_with_logits(selected_prob, correctness)
+                        else:
+                            # Multi-class case
+                            # Correct traj -> push up max prob, Incorrect traj -> push down min prob
+                            loss = -1 * torch.mean(
+                                pos_weight * correctness * torch.log(max_reduce_values + eps) + 
+                                (1 - correctness) * torch.log(1 - min_reduce_values + eps)
+                            )
+                        
             else:
                 if label_mask is None:
                     logits = logits[labels != -100]
