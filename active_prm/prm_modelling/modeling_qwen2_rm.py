@@ -1621,7 +1621,7 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
             return_dict=return_dict,
         )
         hidden_states = outputs[0]
-        logits = self.score(hidden_states)
+        logits = self.score(hidden_states).float()
         # Keep logits in bf16 to save memory (removed .float() upcast)
         if correctness is None:
             correctness = torch.zeros(input_ids.shape[0], device=input_ids.device)
@@ -1644,21 +1644,21 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                     else:
                         p0 = torch.sigmoid(logits[..., 0])  # (B, L) probability
                     valid_mask = (labels != -100)
-                    reward_lengths = valid_mask.sum(dim=1).clamp_min(1)  # (B,)
 
-                    # softmin reduce over sequence (length-normalized), ignore invalid tokens
-                    masked_scores = torch.where(
+                    # True softmin: weighted average where weights = softmax(-p/τ)
+                    # Set invalid tokens to -inf so they get zero weight in softmax
+                    log_weights = torch.where(
                         valid_mask,
                         -p0 / temperature,
                         torch.full_like(p0, float("-inf")),
                     )
-                    agg = -temperature * (
-                        torch.logsumexp(masked_scores, dim=1) - torch.log(reward_lengths)
-                    )  # (B,)
+                    # Compute softmax weights (numerically stable, invalid tokens get 0 weight)
+                    weights = torch.softmax(log_weights, dim=1)  # (B, L)
+                    # Weighted sum gives true softmin
+                    agg = (p0 * weights).sum(dim=1)  # (B,)
+
                     eps = 1e-8
                     agg = torch.clamp(agg, eps, 1 - eps)
-                    # print("agg", agg.shape)
-                    # softmin_score = torch.sigmoid(agg)  # (B,)
                     if num_classes > 1:
                         loss = -torch.mean(
                             correctness * torch.log(agg) +
@@ -1683,13 +1683,17 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                         # Gather the logits at the last valid position for each batch element
                         batch_indices = torch.arange(prob_class_0.size(0), device=prob_class_0.device)
                         outcome_reward = prob_class_0[batch_indices, last_valid_indices]
-                        loss = torch.nn.functional.binary_cross_entropy_with_logits(outcome_reward, correctness)
-                        # eps = 1e-8
-                        # outcome_reward = torch.clamp(torch.sigmoid(outcome_reward), eps, 1 - eps)
-                        # loss = -alpha * torch.mean(
-                        #     correctness * torch.log(outcome_reward) + 
-                        #     (1 - correctness) * torch.log(1 - outcome_reward)
-                        # )
+
+                        if num_classes == 1:
+                            loss = torch.nn.functional.binary_cross_entropy(outcome_reward, correctness)
+                        else:
+                            eps = 1e-8
+                            outcome_reward = torch.clamp(torch.sigmoid(outcome_reward), eps, 1 - eps)
+                            loss = -alpha * torch.mean(
+                                correctness * torch.log(outcome_reward) + 
+                                (1 - correctness) * torch.log(1 - outcome_reward)
+                            )
+                            
                     # Create mask for valid labels and set invalid positions to 1 (so they don't affect the product)
                     elif aggregation == 'prod':
                         valid_mask = (labels != -100)  # (batch_size, max_seq_len)
@@ -1697,17 +1701,16 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                         # prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
                         pos_weight = 0.35
                         if num_classes == 1:
-                            
-                            prob_class_0_masked = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
-                            pos_weight = torch.tensor(0.35, device=prob_class_0_masked.device)
-                            sum_reduce = torch.sum(prob_class_0_masked, dim = -1) / valid_mask.sum(dim = -1)
-                            loss = torch.nn.functional.binary_cross_entropy_with_logits(sum_reduce, correctness)
+                            log_p = torch.nn.functional.logsigmoid(prob_class_0)
+                            log_p *= valid_mask
+                            mean_log_p = torch.sum(log_p, dim = -1) / valid_mask.sum(dim = -1)
+                            loss = torch.nn.functional.binary_cross_entropy(torch.exp(mean_log_p), correctness)
                         else:
                             
                             prob_class_0_masked = torch.where(valid_mask, torch.log(torch.clamp(prob_class_0, eps, 1 - eps)), 
                                 torch.zeros_like(prob_class_0))
 
-                            prod_reduce = torch.exp(torch.sum(prob_class_0_masked, dim = -1) / valid_mask.sum(dim=-1))
+                            prod_reduce = torch.exp(torch.mean(prob_class_0_masked, dim = -1))
                             loss = -alpha * torch.mean(
                                 pos_weight * correctness * torch.log(prod_reduce + eps) + 
                                 (1 - correctness) * torch.log(1 - prod_reduce + eps)
@@ -1766,11 +1769,12 @@ class Qwen2ForProcessRewardModel(Qwen2PreTrainedModel):
                         eps = 1e-8
 
                         if num_classes == 1:
-                            prob_class_0_masked_sum = torch.where(valid_mask, prob_class_0, torch.zeros_like(prob_class_0))
-                            sum_reduce = torch.sum(prob_class_0_masked_sum, dim = -1) / valid_mask.sum(dim = -1)
                             min_loss = torch.nn.functional.binary_cross_entropy_with_logits(min_reduce_values, correctness)
-                            prod_loss = torch.nn.functional.binary_cross_entropy_with_logits(sum_reduce, correctness)
 
+                            log_p = torch.nn.functional.logsigmoid(prob_class_0)
+                            log_p *= valid_mask
+                            mean_log_p = torch.sum(log_p, dim = -1) / valid_mask.sum(dim = -1)
+                            prod_loss = torch.nn.functional.binary_cross_entropy(torch.exp(mean_log_p), correctness)
                             loss = torch.where(correctness == 1, min_loss, prod_loss).mean()
                         else:
                             prob_class_0_masked = torch.where(valid_mask, torch.log(torch.clamp(prob_class_0, eps, 1 - eps)), 
