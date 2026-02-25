@@ -11,6 +11,17 @@ import os
 plt.style.use('default')
 sns.set_style("whitegrid")
 
+def get_display_name(model_name):
+    """Convert model filename to display name for legend."""
+    if 'ORM' in model_name:
+        return 'ORM'
+    elif 'Step_Label' in model_name:
+        return 'Step PRM'
+    elif 'Implicit' in model_name:
+        return 'Implicit-PRM'
+    else: # TODO: make the handling here a little better
+        return model_name
+
 def generate_color_palette(model_names):
     """Generate a dynamic color palette based on the number of models."""
     # Highly distinguishable color palette designed for maximum visual separation
@@ -50,8 +61,9 @@ def generate_color_palette(model_names):
         base_colors.extend(additional_colors)
     
     # Create mapping from model names to colors
+    # Use the order of model_names directly instead of sorting
     color_mapping = {}
-    for i, model_name in enumerate(sorted(model_names)):
+    for i, model_name in enumerate(model_names):
         color_mapping[model_name] = base_colors[i % len(base_colors)]
     
     return color_mapping
@@ -129,9 +141,14 @@ hardcoded_datasets = [
 ]
 
 def load_model_json_files(json_file_paths):
-    """Load data from multiple model JSON files and aggregate by benchmark."""
+    """Load data from multiple model JSON files and aggregate by benchmark.
+    
+    Preserves the order of json_file_paths for deterministic color mapping.
+    """
     # Structure: {benchmark_name: {model_name: {n: (mean, variance)}}}
     aggregated_data = {}
+    # Track the order of model names as they appear in json_file_paths
+    model_order = []
     
     for json_file_path in json_file_paths:
         # Extract model name from filename
@@ -140,6 +157,10 @@ def load_model_json_files(json_file_paths):
             model_name = filename[:-5]  # Remove .json extension
         else:
             model_name = filename
+        
+        # Track model order
+        if model_name not in model_order:
+            model_order.append(model_name)
         
         try:
             with open(json_file_path, 'r') as f:
@@ -157,18 +178,21 @@ def load_model_json_files(json_file_paths):
             if benchmark_name not in aggregated_data:
                 aggregated_data[benchmark_name] = {}
             
-            if model_name not in aggregated_data[benchmark_name]:
-                aggregated_data[benchmark_name][model_name] = {}
+            # Use display name instead of raw model name
+            display_name = get_display_name(model_name)
+            
+            if display_name not in aggregated_data[benchmark_name]:
+                aggregated_data[benchmark_name][display_name] = {}
             
             # Convert performance data to tuples format
             for n_str, performance_list in benchmark_data.items():
                 n = int(n_str)
                 if isinstance(performance_list, list) and len(performance_list) >= 2:
                     mean, variance = performance_list[0], performance_list[1]
-                    aggregated_data[benchmark_name][model_name][n] = (mean, variance)
+                    aggregated_data[benchmark_name][display_name][n] = (mean, variance)
                 else:
                     # Fallback for unexpected format
-                    aggregated_data[benchmark_name][model_name][n] = (performance_list, 0.0)
+                    aggregated_data[benchmark_name][display_name][n] = (performance_list, 0.0)
     
     # Convert to list of (display_name, data) tuples
     datasets = []
@@ -189,7 +213,18 @@ def load_model_json_files(json_file_paths):
         
         datasets.append((display_name, benchmark_data))
     
-    return datasets
+    # Convert model_order to display names for color mapping
+    display_model_order = [get_display_name(m) for m in model_order]
+    # Remove duplicates while preserving order
+    seen = set()
+    unique_display_model_order = []
+    for name in display_model_order:
+        if name not in seen:
+            seen.add(name)
+            unique_display_model_order.append(name)
+    
+    # Return datasets and display_model_order for deterministic color mapping
+    return datasets, unique_display_model_order
 
 def process_data(raw_data):
     """Extract mean and std values from data tuples."""
@@ -227,7 +262,8 @@ def create_subplot(ax, dataset_name, data, global_color_mapping=None):
     
     if global_color_mapping:
         color_mapping = global_color_mapping
-        is_json_data = any('_' in method for method in methods_in_data)
+        # If global_color_mapping is provided and is not legacy colors, treat as JSON data
+        is_json_data = (global_color_mapping is not legacy_custom_colors)
     else:
         # Check if this looks like JSON data (contains underscores) or hardcoded data
         is_json_data = any('_' in method for method in methods_in_data)
@@ -290,9 +326,14 @@ def create_subplot(ax, dataset_name, data, global_color_mapping=None):
         #                color=line_color)
     
     # Customize the subplot
-    ax.set_xlabel('Number of Samples', fontsize=11, fontweight='bold')
-    ax.set_ylabel('Performance Score', fontsize=11, fontweight='bold')
-    ax.set_title(f'{dataset_name}', fontsize=13, fontweight='bold', pad=10)
+    ax.set_xlabel('Number of Samples', fontsize=25, fontweight='bold')
+    ax.set_ylabel('Performance Score', fontsize=25, fontweight='bold')
+    ax.set_title(f'{dataset_name}', fontsize=25, fontweight='bold', pad=10)
+    # Set tick label sizes explicitly
+    # for label in ax.get_xticklabels():
+    #     label.set_fontsize(14)
+    # for label in ax.get_yticklabels():
+    #     label.set_fontsize(14)
     
     # Set x-axis to log scale for better visualization
     ax.set_xscale('log')
@@ -300,23 +341,30 @@ def create_subplot(ax, dataset_name, data, global_color_mapping=None):
     # Get all x values to set ticks properly
     all_x_values = sorted(set(df['Number of Samples']))
     ax.set_xticks(all_x_values)
-    ax.set_xticklabels(all_x_values)
-    
+    ax.set_xticklabels(all_x_values, rotation=45, ha='right')
+
     # Calculate appropriate y-axis limits considering error bars
     y_min = (df['Performance Score'] - df['Std Dev']).min() - 0.02
     y_max = (df['Performance Score'] + df['Std Dev']).max() + 0.02
     ax.set_ylim(y_min, y_max)
-    
+
     # Customize tick parameters
-    ax.tick_params(axis='both', which='major', labelsize=10)
+    ax.tick_params(axis='both', which='major', labelsize=18)
     
     # Improve grid
     ax.grid(True, alpha=0.3)
     
     return df  # Return the dataframe for performance summary
 
-def create_grid_plot(datasets, file_name):
-    """Create a grid of subplots for all datasets."""
+def create_grid_plot(datasets, file_name, plot_name, model_order=None):
+    """Create a grid of subplots for all datasets.
+    
+    Args:
+        datasets: List of (dataset_name, data) tuples
+        file_name: Output filename
+        plot_name: Title for the overall plot
+        model_order: Optional list specifying the order of models for color mapping
+    """
     import math
     
     num_datasets = len(datasets)
@@ -336,8 +384,8 @@ def create_grid_plot(datasets, file_name):
         cols = math.ceil(math.sqrt(num_datasets))
         rows = math.ceil(num_datasets / cols)
     
-    # Create figure with subplots
-    fig, axes = plt.subplots(rows, cols, figsize=(6*cols, 5*rows))
+    # Create figure with subplots — extra width/height avoids label overlap
+    fig, axes = plt.subplots(rows, cols, figsize=(8*cols, 7*rows))
     
     # Handle single subplot case
     if num_datasets == 1:
@@ -356,8 +404,20 @@ def create_grid_plot(datasets, file_name):
             all_methods.add(method)
     
     # Create global color mapping
-    all_methods_list = list(all_methods)
-    is_json_data = any('_' in method for method in all_methods_list)
+    # Use model_order if provided (from JSON files), otherwise sort alphabetically
+    if model_order is not None:
+        # Filter model_order to only include methods that exist in all_methods
+        all_methods_list = [m for m in model_order if m in all_methods]
+        # Add any methods not in model_order (shouldn't happen, but just in case)
+        for method in all_methods:
+            if method not in all_methods_list:
+                all_methods_list.append(method)
+        # If model_order is provided, we're using JSON data
+        is_json_data = True
+    else:
+        all_methods_list = sorted(list(all_methods))
+        # Check if this looks like JSON data (contains underscores) or hardcoded data
+        is_json_data = any('_' in method for method in all_methods_list)
     
     if is_json_data:
         global_color_mapping = generate_color_palette(all_methods_list)
@@ -381,22 +441,41 @@ def create_grid_plot(datasets, file_name):
     # Get handles and labels from the first subplot
     handles, labels = axes[0].get_legend_handles_labels()
     
+    # Ensure "Ours" is always first in the legend
+    if "Ours" in labels:
+        ours_idx = labels.index("Ours")
+        # Move "Ours" to the front
+        labels = ["Ours"] + [l for i, l in enumerate(labels) if i != ours_idx]
+        handles = [handles[ours_idx]] + [h for i, h in enumerate(handles) if i != ours_idx]
+
     # Create filename with only model names
     model_names_sorted = sorted(all_methods)
     model_names_str = "_vs_".join([name.replace(" ", "_").replace("/", "_") for name in model_names_sorted])
-    
-    # Set overall title with model names only
-    model_names_display = " vs ".join(sorted(all_methods))
-    # fig.suptitle(f'Best of N performance of different methods', 
-    #              fontsize=16, fontweight='bold', y=0.98)
-    
-    # Add a single legend below the subplots
-    fig.legend(handles, labels, loc='lower center', ncol=min(len(labels), 5), 
-               bbox_to_anchor=(0.5, -0.02), fontsize=10, frameon=True, 
-               fancybox=True, shadow=True, title='Method', title_fontsize=11)
-    
-    plt.tight_layout()
-    plt.subplots_adjust(top=0.95, bottom=0.08)  # Make room for suptitle and legend
+
+    # Use plot_name if provided, otherwise use file_name
+    title = plot_name if plot_name else file_name
+    if title:
+        fig.suptitle(title, fontsize=48, fontweight='bold')
+
+    # Lay out subplots first so we know where space is
+    fig.tight_layout(rect=[0, 0.08, 1, 0.95], h_pad=4.0, w_pad=4.0)
+
+    # Place legend horizontally below all subplots so it never overlaps them
+    fig.legend(handles, labels,
+               bbox_to_anchor=(0.5, -0.10),
+               loc='lower center',
+               ncol=len(labels),
+               fontsize=24,
+               frameon=True,
+               fancybox=True,
+               shadow=True,
+               title='Method',
+               title_fontsize=24,
+               labelspacing=0.8,
+               borderpad=0.8,
+               handlelength=2.0,
+               handletextpad=0.6,
+               columnspacing=1.5)
     
     # Save the plot
     if not file_name:
@@ -439,14 +518,16 @@ Examples:
     parser.add_argument('--json_files', nargs='*', 
                        help='Model JSON files created by outputs.py (if not specified, uses hardcoded data)')
     parser.add_argument("--file_name", default="", help="file name")
+    parser.add_argument("--plot_name", default="", help="title for the overall plot")
     args = parser.parse_args()
     
     # Determine data source
+    model_order = None
     if args.json_files:
         print(f"Loading data from {len(args.json_files)} model JSON files:")
         for file in args.json_files:
             print(f"  - {file}")
-        datasets = load_model_json_files(args.json_files)
+        datasets, model_order = load_model_json_files(args.json_files)
         if not datasets:
             print("No valid data found in JSON files. Exiting.")
             sys.exit(1)
@@ -457,7 +538,7 @@ Examples:
     # Main execution: create grid plot with all datasets
     print("Creating performance comparison grid plot for all datasets...\n")
     
-    output_file = create_grid_plot(datasets, args.file_name)
+    output_file = create_grid_plot(datasets, args.file_name, args.plot_name, model_order)
     if output_file:
         print(f"\nGrid plot completed! Saved file: {output_file}")
     else:

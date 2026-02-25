@@ -3,6 +3,7 @@ from transformers import Qwen2ForTokenClassification, AutoTokenizer, AutoModel
 from prm_modelling.modeling_qwen2_rm import Qwen2ForProcessRewardModel
 import torch.nn.functional as F
 import huggingface_hub
+import argparse
 
 def make_step_rewards(logits, token_masks):
     print("logits shape check", logits.shape)
@@ -18,6 +19,10 @@ def make_step_rewards(logits, token_masks):
         all_scores_res.append(non_zero_elements_list)
     return all_scores_res
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--base_model", type=str, default="minmax_loss_7b_lr_5e-7_pos_0.35_three")
+parser.add_argument("--new_model", type=str, default="minmax_loss_7b_lr_5e-7_pos_0.35_three_prm")
+args = parser.parse_args()
 
 # model_name = "/scratch/bjb3az/active_prm/models/DeepSeek-R1-Distill-Qwen-1.5B-PRM"
 # model_name = "/u/bjb3az/active_prm/models/traj_loss_7b_min"
@@ -26,12 +31,12 @@ def make_step_rewards(logits, token_masks):
 # model_name = "/scratch/bjb3az/active_prm/models/Qwen3-PRM-4B"
 device = "cuda:0"
 
-tokenizer = AutoTokenizer.from_pretrained("/localtmp/models/min_loss_7b_lr_5e-7_pos_0.35/", trust_remote_code=True)
+tokenizer = AutoTokenizer.from_pretrained(f"{args.base_model}", trust_remote_code=True)
 model = Qwen2ForProcessRewardModel.from_pretrained(
-    "/localtmp/models/min_loss_7b_lr_5e-7_pos_0.35/", 
+    f"{args.base_model}", 
     device_map=device, 
     torch_dtype=torch.bfloat16,
-    num_labels=1,
+    num_labels=3,
     trust_remote_code=True,
 ).eval()
 print('Num_labels', model.num_labels)
@@ -76,7 +81,7 @@ token_masks = (input_ids == step_sep_id)
 step_reward = make_step_rewards(outputs[0], token_masks)
 print(step_reward)  # [[1.0, 0.1904296875, 0.9765625, 1.0]]
 
-# model.save_pretrained('Qwen2.5-Math-7B-PRM-Three')
+model.save_pretrained(f"{args.new_model}")
 # unmask = (input_ids != step_sep_id)
 # unmask = torch.nonzero(unmask, as_tuple=True)
 # print(tokenizer.decode(input_ids[unmask]))

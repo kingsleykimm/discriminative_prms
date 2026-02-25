@@ -1,4 +1,5 @@
 from typing import List, Tuple, Optional
+import os
 from contextlib import contextmanager
 import logging
 import time
@@ -14,7 +15,7 @@ from torch.utils.data import DataLoader
 from tensordict import TensorDict
 import hydra
 from omegaconf import DictConfig, OmegaConf
-from vllm import LLM, SamplingParams, RequestOutput
+from vllm import LLM, SamplingParams, RequestOutput, TextPrompt
 from transformers import AutoTokenizer
 from datasets import Dataset
 from utils import *
@@ -28,6 +29,14 @@ logger = logging.getLogger(__name__)
 
 import re
 
+
+def _post_process_text_outputs(request_outputs: List[RequestOutput], pad_token_id) -> List[str]:
+    # for n = 1
+    vllm_outputs = []
+    for output in request_outputs:
+        vllm_outputs.append(output.outputs[0].text)
+    return vllm_outputs
+        
 
 def _post_process_outputs(request_outputs: List[RequestOutput], pad_token_id) -> Tuple[torch.Tensor, torch.Tensor]:
     output_token_ids = []
@@ -95,7 +104,7 @@ class VLLMRollout:
         else:
             self.collate_fn = collate_fn
             if 'gsm8k' in self.config.get('question_dataset'):
-                self.dataset = GSM8KDataset(self.config.get('question_dataset'), self.tokenizer, max_length=self.config.max_prompt_length)
+                self.dataset = GSM8KDataset(self.config.get('question_dataset'), self.tokenizer, max_length=self.config.max_prompt_length, split=config.split)
             elif 'openthoughts' in self.config.get('question_dataset').lower():
                 self.dataset = OpenThoughtsDataset(self.config.get('question_dataset'), self.tokenizer, max_response_length=self.max_response_length, max_prompt_length=self.config.max_prompt_length)
             else:
@@ -163,7 +172,7 @@ class VLLMRollout:
         for key, value in old_sampling_params_args.items():
             setattr(self.sampling_params, key, value)
     @torch.no_grad()
-    def generate_rollouts(self, prompts: TensorDict, **kwargs):
+    def generate_rollouts(self, prompts: List[str], **kwargs):
         """
         Method to generate per-step rollouts, for up to self.max_response_length.
         Args:
@@ -172,11 +181,11 @@ class VLLMRollout:
                 - attention_mask (torch.Tensor): Tensor containing the attention mask.
                 - answer_mask (torch.Tensor): Tensor containing the answer mask
         """
-        idx = prompts['input_ids']  # (bs, prompt_length)
+        # idx = prompts['input_ids']  # (bs, prompt_length)
         # left-padded attention_mask
         # attention_mask = prompts['attention_mask']
         # used to construct attention_mask
-        batch_size = idx.size(0)
+        # batch_size = idx.size(0)
         do_sample = kwargs.get('do_sample', True)
         if not do_sample:
             kwargs = {
@@ -189,31 +198,32 @@ class VLLMRollout:
             }
 
         # users can customize different sampling_params at different run
-        idx_list = []
-        for i in range(batch_size):
-            idx_list.append(_pre_process_inputs_right(self.pad_token_id, idx[i]))
+        # idx_list = []
+        # for i in range(batch_size):
+        #     idx_list.append(_pre_process_inputs_right(self.pad_token_id, idx[i]))
         with self.update_sampling_params(**kwargs):
             output = self.inference_engine.generate(
                 sampling_params=self.sampling_params,
-                prompt_token_ids=idx_list,
+                prompts=[TextPrompt(prompt=prompt) for prompt in prompts],
                 use_tqdm=True)
-            output = _post_process_outputs(output, self.pad_token_id)
-            response = output[0].to(idx.device)
-            if response.shape[1] < self.max_response_length:
-                response = pad_sequence_to_length(response, self.max_response_length, self.pad_token_id)
-                # log_probs = pad_sequence_to_length(log_probs, self.config.response_length, self.pad_token_id)
+            # import code; code.interact(local=dict(globals(), **locals()))
+            vllm_outputs = _post_process_text_outputs(output, self.pad_token_id)
+            # response = output[0].to(idx.device)
+            # if response.shape[1] < self.max_response_length:
+            #     response = pad_sequence_to_length(response, self.max_response_length, self.pad_token_id)
+            #     # log_probs = pad_sequence_to_length(log_probs, self.config.response_length, self.pad_token_id)
         # both idx and response are padded but we need to merge them together and repad
         # notice we don't include the custom eos tokens because this is the actual answer tokens
         # response_attention_mask = get_eos_mask(response_id=response, eos_token=self.tokenizer.eos_token_id, dtype=attention_mask.dtype)
         # attention_mask = torch.cat((attention_mask, response_attention_mask), dim=-1)
-        response = self.tokenizer.batch_decode(response, skip_special_tokens=True, clean_up_tokenization_spaces=True)
+        # response = self.tokenizer.batch_decode(response, skip_special_tokens=True, clean_up_tokenization_spaces=True)
         # batch = TensorDict(
         #     {
         #         'input_ids': seq,
         #         'attention_mask': attention_mask,
         #     },
         #     batch_size=batch_size)
-        return response
+        return vllm_outputs
     def get_rollouts(self):
         """
         Iterates through the question dataset and selects a number of questions to get trajectories for
@@ -234,17 +244,18 @@ class VLLMRollout:
                 continue
             answers = batch['answers']
             questions = batch['questions']
-            initial_prompts = TensorDict(
-                {
-                    'input_ids': batch['input_ids'],
-                    'attention_mask': batch['attention_mask'],
-                },
-            )
+            # initial_prompts = TensorDict(
+            #     {
+            #         'input_ids': batch['input_ids'],
+            #         'attention_mask': batch['attention_mask'],
+            #     },
+            # )
             if self.config.n > 1:
                 # initial_prompts = repeat_interleave(initial_prompts, repeats=self.config.n) # for diverse sampling
                 answers = [answer for answer in answers for _ in range(self.config.n)]
                 questions = [question for question in questions for _ in range(self.config.n)]
-            responses = self.generate_rollouts(initial_prompts, do_sample=True)
+            # import code; code.interact(local=dict(globals(), **locals()))
+            responses = self.generate_rollouts(prompts=questions, do_sample=True)
             
             correctness, filtered_answers, filtered_questions, filtered_responses = [], [], [], []
             for i in range(0, len(responses), self.config.n):
@@ -286,6 +297,7 @@ class VLLMRollout:
             dataset_answers += filtered_answers
             dataset_questions += filtered_questions
             if (ind % self.config.save_interval and ind > 0) or ind == len(self.dataloader) - 1 or self.config.save_interval == 1:
+                os.makedirs(self.config.output_path, exist_ok=True)
                 with open(f"{self.config.output_path}/rollouts_{ind}_bs_{self.config.batch_size}_sI_{self.config.save_interval}.pkl", 'wb') as f:
                     save_dict = {
                         'inputs': new_inputs,
@@ -590,8 +602,20 @@ def main(cfg : DictConfig):
         # if it's verification we just pickle it
     else:
         new_dataset = rollout.get_rollouts()
+        # Unify list of dictionaries into one larger dictionary
+        import code; code.interact(local=dict(globals(), **locals()))
+        unified_dataset = {}
+        if new_dataset:
+            # Get all keys from the first dictionary
+            keys = new_dataset[0].keys()
+            # For each key, collect all values from all dictionaries
+            for key in keys:
+                unified_dataset[key] = [item[key] for item in new_dataset]
+            new_dataset = unified_dataset
         hf_dataset = Dataset.from_dict(new_dataset)
-        hf_dataset.to_parquet(cfg.output_path)
+
+        # import code; code.interact(local=dict(globals(), **locals()))
+        hf_dataset.to_parquet(f"{cfg.output_path}/processed.parquet")
     for i in range(cfg.num_examine):
         print("sample row from dataset")
         print(new_dataset['inputs'][i])

@@ -131,7 +131,10 @@ class VerifierCollator(DefaultDataCollator):
 
 class HFDataset(Dataset):
     def __init__(self, dataset_path, tokenizer, max_length=512, split='train'):
-        self.dataset = load_dataset(dataset_path, split=split)
+        if 'parquet' in dataset_path:
+            self.dataset = load_dataset('parquet', data_files=dataset_path, split=split)
+        else:
+            self.dataset = load_dataset(dataset_path, split=split)
         self.tokenizer = tokenizer
         self.max_length = max_length
 
@@ -205,8 +208,8 @@ class VerifierDataset(HFDataset):
             "num_steps" : num_steps
         }
 class GSM8KDataset(HFDataset):
-    def __init__(self, dataset_path, tokenizer, max_length=512):
-        super().__init__(dataset_path, tokenizer, max_length)
+    def __init__(self, dataset_path, tokenizer, max_length=512, split='train'):
+        super().__init__(dataset_path, tokenizer, max_length, split=split)
     
     def __getitem__(self, idx):
         item = self.dataset[idx]
@@ -514,33 +517,115 @@ def openthoughts_rollout_processing(dataset_path, tokenizer, max_prompt_length, 
         rendered = tokenizer.apply_chat_template(
             msgs, tokenize=False, add_generation_prompt=False
             )
-
-        # try:
-        #     correctness, _ = verify_func([item["answers"]], [assistant_answer])
-        # except TimeoutException as timeout:
-        #     print("Timeout error")
-        #     correctness = None
-        # except Exception as e:
-        #     correctness = None
+        try:
+            correctness, _ = verify_func([item["answers"]], [assistant_answer])
+        except TimeoutException as timeout:
+            print("Timeout error")
+            correctness = None
+        except Exception as e:
+            correctness = None
         # print(correctness, item["answers"], assistant_answer)
-        # toks = tokenizer(
-        #     rendered,
-        #     return_tensors="pt",
-        #     padding="max_length",
-        #     padding_side="right",
-        #     max_length=max_prompt_length,
-        # )
+        toks = tokenizer(
+            rendered,
+            return_tensors="pt",
+            padding="max_length",
+            padding_side="right",
+            max_length=max_prompt_length,
+        )
         return {
             'inputs' : rendered,
-            # 'correct' : correctness,
+            'correctness' : correctness,
             # 'question' : item["questions"]
         }
     ds = ds.filter(pre_map_filter)
     ds = ds.map(map_func, num_proc=16)
     ds = ds.filter(post_map_filter) # take out unverifiable ones, or issues in math_verify
     print(len(ds))
-    ds = ds.to_parquet(output_path)
-    
+    print(ds[0])
+    ds.to_parquet(output_path)
+    import code; code.interact(local=dict(globals(), **locals()))
+
+
+def gsm8k_rollout_processing(dataset_path, tokenizer, max_prompt_length, max_chunk_length, output_path):
+    """
+    Process GSM8K rollout datasets.
+    The rollout datasets have the format:
+        "question" : the problem/question from GSM8K
+        "answer" : ground truth answer from the dataset (in format "#### number")
+        "inputs" : (optional) the actual generation from the rollout model
+
+    If "inputs" key exists, it will be used as the model generation.
+    Otherwise, it will look for the generation in other common keys.
+    """
+    ds = load_dataset(dataset_path)
+    print("dataset info", ds)
+
+    def pre_map_filter(item) -> bool:
+        # Check if there's a generation to process
+        generation_key = None
+        if "inputs" in item:
+            generation_key = "inputs"
+        elif "response" in item:
+            generation_key = "response"
+        elif "output" in item:
+            generation_key = "output"
+        else:
+            return False
+
+        matches = list(re.finditer(r"\\boxed\{.*?\}", item[generation_key]))
+        if len(matches) < 1:
+            return False
+        if "\\boxed" not in item[generation_key]:
+            return False
+        return True
+
+    def post_map_filter(item) -> bool:
+        if item["inputs"] is None:
+            return False
+        if len(item["inputs"].split(" ")) > max_prompt_length:
+            return False
+        return True
+
+    def map_func(item):
+        # Get the generation from the appropriate key
+        generation_key = "inputs"
+        if "inputs" not in item:
+            if "response" in item:
+                generation_key = "response"
+            elif "output" in item:
+                generation_key = "output"
+
+        assistant_answer = truncate_after_nth_boxed(item[generation_key], 1)
+        if assistant_answer == None:
+            return {
+                "inputs" : None,
+                "correct" : None,
+                "question" : None
+            }
+        answer_list = assistant_answer.split('\n\n')
+        merged = merge_splits_max_length(answer_list, max_chunk_length)
+        merged = ' <extra_0> '.join(merged) + ' <extra_0> '
+        msgs = [
+            {"role": "user", "content": item["question"]},
+            {"role": "assistant", "content": merged,}
+        ]
+        rendered = tokenizer.apply_chat_template(
+            msgs, tokenize=False, add_generation_prompt=False
+            )
+
+        return {
+            'inputs' : rendered,
+        }
+
+    ds = ds.filter(pre_map_filter)
+    ds = ds.map(map_func, num_proc=16)
+    ds = ds.filter(post_map_filter)
+
+    for split, split_dataset in ds.items():
+        print(f"{split} dataset length: {len(split_dataset)}")
+        split_dataset.to_parquet(f"{output_path}/{split}.parquet")
+        if len(split_dataset) > 0:
+            print(f"{split} sample:", split_dataset[0])
 
 
 def act_prm_dataset_processing(dataset_path, tokenizer, output_path, max_prompt_length):
@@ -582,14 +667,21 @@ def act_prm_dataset_processing(dataset_path, tokenizer, output_path, max_prompt_
 
 if __name__ == '__main__':
     # model_path = '/scratch/bjb3az/active_prm/models/DeepSeek-R1-Distill-Qwen-1.5B-PRM'
-    tokenizer = AutoTokenizer.from_pretrained('/scratch/bjb3az/active_prm/models/Qwen2.5-Math-7B-Instruct')
+    tokenizer = AutoTokenizer.from_pretrained('/localtmp/models/Qwen2.5-Math-7B-Instruct')
+    # openthoughts_rollout_processing(
+    #     dataset_path='/u/bjb3az/active_prm/dataset/gsm8k/main',
+    #     tokenizer=tokenizer,
+    #     max_chunk_length=410,
+    #     max_prompt_length=4096,
+    #     output_path='/u/bjb3az/active_prm/dataset/gsm8k/processed.parquet'
+    # )
     openthoughts_rollout_processing(
-        dataset_path='/scratch/bjb3az/active_prm/dataset/bestofn/numinamath_cot',
-        tokenizer=tokenizer,
-        max_chunk_length=410,
-        max_prompt_length=4096,
-        output_path='/scratch/bjb3az/active_prm/dataset/bestofn/numinamath_cot/processed.parquet'
-    )
+      dataset_path='/u/bjb3az/active_prm/dataset/gsm8k/rollouts/test/',
+      tokenizer=tokenizer,
+      max_chunk_length=410,
+      max_prompt_length=4096,
+      output_path='/u/bjb3az/active_prm/dataset/gsm8k/rollouts/test/train.parquet'
+  )
     # act_prm_dataset_processing(
     #     dataset_path='/scratch/bjb3az/active_prm/dataset/actprm_modified/',
     #     tokenizer=tokenizer,

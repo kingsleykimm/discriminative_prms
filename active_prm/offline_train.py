@@ -182,10 +182,10 @@ def step_data_processing(step_inputs : torch.Tensor, tokenizer : AutoTokenizer) 
     return strs # we will do PRM Collator later
 
 def active_prm_entrypoint(
-    config_path : str, 
-    model_path : str, 
-    data_path : str, 
-    output_path : str, 
+    config_path : str,
+    model_path : str,
+    data_path : str,
+    output_path : str,
     lightman : bool = False,
     num_points : int = -1,
     seed : int = 42,
@@ -199,6 +199,28 @@ def active_prm_entrypoint(
     temperature : float = 1.0,
     ):
     torch.manual_seed(seed)
+
+    # Initialize wandb on rank 0
+    if comm.get_rank() == 0:
+        import json
+        with open(config_path, 'r') as f:
+            ds_config = json.load(f)
+        wandb_config = ds_config.get("wandb", {})
+        wandb.init(
+            project=wandb_config.get("project", "offline_train"),
+            group=wandb_config.get("group", "active_prm"),
+            config={
+                "model_path": model_path,
+                "data_path": data_path,
+                "num_points": num_points,
+                "k1": k1,
+                "k2": k2,
+                "k3": k3,
+                "aggregation": aggregation,
+                "temperature": temperature,
+            }
+        )
+
     config = Qwen2Config.from_pretrained(model_path)
     config.use_cache = False
     config._attn_implementation = "flash_attention_2"
@@ -284,7 +306,7 @@ def active_prm_entrypoint(
         model_engine.backward(loss)
         model_engine.step()
         if comm.get_rank() == 0:
-            wandb.log({"train_loss": loss.item(), "step": step})
+            wandb.log({"train_loss": loss.item(), "global_step": step}, step=step)
         if step % 10 == 0:
             torch.cuda.empty_cache()
 
@@ -298,17 +320,45 @@ def active_prm_entrypoint(
         model.config.save_pretrained(output_path)
         tokenizer.save_pretrained(output_path)
 
-def make_collate_fn(tokenizer, step_token, binary):
+    # Finish wandb run
+    if comm.get_rank() == 0:
+        wandb.finish()
+
+
+def make_collate_fn(tokenizer, step_token, binary, traj_loss):
     # Use batch_encode_plus to tokenize the batch of questions
 
     def collate_fn(batch):
-        inputs = []
         inputs = [item['inputs'] for item in batch]
+        correct = [item['correct'] for item in batch]
+
         tokenized_inputs = tokenizer(
             inputs,
             padding='longest',
             return_tensors='pt'
         )
+
+        if traj_loss:
+            # For trajectory loss, we still need labels with shape (batch_size, seq_len)
+            # to create valid_mask identifying reward token positions.
+            # Set -100 for non-step-tokens, 0 for step-tokens (value doesn't matter, just marks position)
+            labels = []
+            for inp in tokenized_inputs.input_ids:
+                label = inp.clone()
+                label[label != step_token] = -100
+                # Set step token positions to 0 (just a marker, actual loss uses correctness)
+                label[label == step_token] = 0
+                labels.append(label)
+
+            ret = {
+                'input_ids': tokenized_inputs.input_ids,
+                'attention_mask': tokenized_inputs.attention_mask,
+                'correct': torch.tensor(correct),
+                'labels': torch.stack(labels, dim=0)  # (batch_size, seq_len) for valid_mask
+            }
+            return ret
+
+        # For step-level loss, process hard_labels
         labels = []
         gt = [item['hard_labels'] for item in batch]
         for ind, (inp, gt_label) in enumerate(zip(tokenized_inputs.input_ids, gt)):
@@ -322,36 +372,23 @@ def make_collate_fn(tokenizer, step_token, binary):
             else:
                 label[label != -100] = torch.tensor(gt_label)
                 labels.append(label)
-       
-        # processed_inputs = []
-        # for item in batch:
-        #     inp = item['inputs']
-        #     li = inp.split('<|im_start|>assistant')
-        #     question, answer = li[-2], li[-1]
-        #     question = question.replace('<extra_0>', '')
 
-        #     processed_inputs.append(question + '<|im_start|>assistant' + answer)
-        correct = [item['correct'] for item in batch]
-        
         # Filter out None labels and corresponding inputs/correct values
         valid_indices = [i for i, label in enumerate(labels) if label is not None]
         if len(valid_indices) == 0:
-
             return None
         inputs = [inputs[i] for i in valid_indices]
         correct = [correct[i] for i in valid_indices]
         labels = [labels[i] for i in valid_indices]
-        
+
         filtered_tokenized_inputs = tokenizer(
             inputs, padding="longest", return_tensors="pt"
         )
-      
-        
         ret = {
             'input_ids': filtered_tokenized_inputs.input_ids,
             'attention_mask': filtered_tokenized_inputs.attention_mask,
-            'correct' : torch.tensor(correct),
-            'labels' : torch.stack(labels, dim=0)
+            'correct': torch.tensor(correct),
+            'labels': torch.stack(labels, dim=0)
         }
         return ret
     return collate_fn
@@ -376,16 +413,53 @@ def vanilla_prm_entrypoint(
     contrastive_lambda : float = 1.0,
     ):
     torch.manual_seed(42)
+
+    # Initialize wandb on rank 0 before DeepSpeed init
+    # DeepSpeed with zero.Init() doesn't auto-initialize wandb from config
+    if torch.distributed.is_initialized():
+        rank = torch.distributed.get_rank()
+    else:
+        rank = int(os.environ.get("RANK", os.environ.get("LOCAL_RANK", 0)))
+
+    # if rank == 0:
+    #     # Load wandb config from deepspeed config if available
+    #     import json
+    #     with open(config_path, 'r') as f:
+    #         ds_config = json.load(f)
+    #     wandb_config = ds_config.get("wandb", {})
+    #     wandb.init(
+    #         project=wandb_config.get("project", "offline_train"),
+    #         group=wandb_config.get("group", "active_prm"),
+    #         config={
+    #             "model_path": model_path,
+    #             "data_path": data_path,
+    #             "num_points": num_points,
+    #             "traj_loss": traj_loss,
+    #             "aggregation": aggregation,
+    #             "temperature": temperature,
+    #             "num_epochs": num_epochs,
+    #             "orm": orm,
+    #         }
+    #     )
+
     config = Qwen2Config.from_pretrained(model_path)
+    config.torch_dtype = torch.bfloat16
     config.use_cache = False  # Required for gradient checkpointing
     config._attn_implementation = "flash_attention_2"
-    with deepspeed.zero.Init():
-        model = Qwen2ForProcessRewardModel(config)
+    # with deepspeed.zero.Init():
+    #     model = Qwen2ForProcessRewardModel(config)
+    model = Qwen2ForProcessRewardModel.from_pretrained(
+        model_path,
+        config=config,
+        torch_dtype=torch.bfloat16,
+        attn_implementation="flash_attention_2",
+        low_cpu_mem_usage=True,
+    )
     model.gradient_checkpointing_enable()
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     dataset = PRMDataset(data_path, tokenizer=tokenizer, split='train', num_points=num_points, start_ind=resume_index)
     step_token_id = tokenizer("<extra_0>").input_ids[0]
-    collate_fn = make_collate_fn(tokenizer, step_token_id, binary)
+    collate_fn = make_collate_fn(tokenizer, step_token_id, binary, traj_loss)
 
     # Load DeepSpeed config to get batch size
     import json
@@ -426,6 +500,10 @@ def vanilla_prm_entrypoint(
     client_sd = {}
     total_steps = int(len(dataloader) * num_epochs)
     current_step = 0
+    max_pos = getattr(model_engine.module.config, "max_position_embeddings", None)
+    overlength_samples = 0
+    total_samples = 0
+    max_seen_len = 0
 
     for epoch in range(int(num_epochs) + 1):
         # Update sampler epoch for proper shuffling
@@ -437,6 +515,11 @@ def vanilla_prm_entrypoint(
             if batch is None:
                 continue
             input_ids, attention_mask, labels, correct = batch['input_ids'], batch['attention_mask'], batch['labels'], batch['correct']
+            if max_pos is not None:
+                lengths = attention_mask.sum(dim=1)
+                max_seen_len = max(max_seen_len, int(lengths.max().item()))
+                overlength_samples += int((lengths > max_pos).sum().item())
+                total_samples += int(lengths.shape[0])
             input_ids = input_ids.to('cuda')
             attention_mask = attention_mask.to('cuda')
             labels = labels.to('cuda')
@@ -445,19 +528,28 @@ def vanilla_prm_entrypoint(
             model_engine.backward(loss)
             model_engine.step()
             current_step += 1
-            if torch.distributed.get_rank() == 0:
-                wandb.log({"train_loss": loss.item(), "step": current_step})
+            # if torch.distributed.get_rank() == 0:
+            #     wandb.log({"train_loss": loss.item(), "global_step": current_step}, step=current_step)
             # if current_step % 25 == 0:
             #     torch.cuda.empty_cache()
             # if step % save_interval == 0:
         #     client_sd['step'] = step
         #     ckpt_id = loss.item()
 
+    if torch.distributed.get_rank() == 0 and max_pos is not None and total_samples > 0:
+        print(
+            f"Overlength samples: {overlength_samples}/{total_samples} "
+            f"({100.0 * overlength_samples / total_samples:.2f}%), "
+            f"max seen length={max_seen_len}, max_position_embeddings={max_pos}"
+        )
+
     # Save model using DeepSpeed checkpoint then convert to safetensors
     # This is more reliable for ZeRO-3 with large models than save_16bit_model
-    if torch.distributed.get_rank() == 0:
+    # if torch.distributed.get_rank() == 0:
         os.makedirs(output_path, exist_ok=True)
-    torch.distributed.barrier()
+        model_engine.module.save_pretrained(output_path)
+        tokenizer.save_pretrained(output_path)
+    # torch.distributed.barrier()
 
     # Save DeepSpeed checkpoint (handles ZeRO-3 partitions properly)
     checkpoint_dir = os.path.join(output_path, "checkpoint")
@@ -465,25 +557,30 @@ def vanilla_prm_entrypoint(
     torch.distributed.barrier()
 
     # Convert ZeRO checkpoint to fp16 model on rank 0
+    if torch.distributed.get_rank() == 0:
+        from deepspeed.utils.zero_to_fp32 import convert_zero_checkpoint_to_fp32_state_dict
+
+        # Get the state dict from ZeRO checkpoint
+        state_dict = convert_zero_checkpoint_to_fp32_state_dict(checkpoint_dir, tag="final")
+
+        # Convert to bf16 and save as safetensors
+        from safetensors.torch import save_file
+        bf16_state_dict = {k: v.to(torch.bfloat16) for k, v in state_dict.items()}
+        save_file(bf16_state_dict, os.path.join(output_path, "model.safetensors"))
+
+        # Save config and tokenizer
+        model.config.save_pretrained(output_path)
+        tokenizer.save_pretrained(output_path)
+
+        # Clean up checkpoint directory to save space
+        import shutil
+        shutil.rmtree(checkpoint_dir, ignore_errors=True)
+
+    # Finish wandb run
     # if torch.distributed.get_rank() == 0:
-    #     from deepspeed.utils.zero_to_fp32 import convert_zero_checkpoint_to_fp32_state_dict
+    #     wandb.finish()
 
-    #     # Get the state dict from ZeRO checkpoint
-    #     state_dict = convert_zero_checkpoint_to_fp32_state_dict(checkpoint_dir, tag="final")
 
-    #     # Convert to bf16 and save as safetensors
-    #     from safetensors.torch import save_file
-    #     bf16_state_dict = {k: v.to(torch.bfloat16) for k, v in state_dict.items()}
-    #     save_file(bf16_state_dict, os.path.join(output_path, "model.safetensors"))
-
-    #     # Save config and tokenizer
-    #     model.config.save_pretrained(output_path)
-    #     tokenizer.save_pretrained(output_path)
-
-    #     # Clean up checkpoint directory to save space
-    #     import shutil
-    #     shutil.rmtree(checkpoint_dir, ignore_errors=True)
-    
 class CombinedDataset(Dataset):
     def __init__(self, step_inputs: List[str], step_labels: List[int], traj_dataset: Dataset):
         self.original_step_inputs = step_inputs.copy()
@@ -696,8 +793,8 @@ def combined_loss(
                 "train_loss": total_loss.item(),
                 "step_loss": step_loss.item(),
                 "traj_loss": traj_loss.item(),
-                "step": step
-            })
+                "global_step": step
+            }, step=step)
         if step % 10 == 0:
             torch.cuda.empty_cache()
 

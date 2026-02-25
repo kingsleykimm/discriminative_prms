@@ -122,15 +122,35 @@ def main() -> None:
     grouped_data = group_data_by_qa(dataset)
 
     print(f"Found {len(grouped_data)} unique (question, answer) pairs")
+    possible_num_labels = ["one", "two", "three", "four", "five"]
 
+    # Search for num_labels in model path
+    matches = [label for label in possible_num_labels if label in args.model_path.lower()]
+    
+    if len(matches) == 0:
+        raise ValueError(f"No num_labels indicator found in model path: {args.model_path}")
+    elif len(matches) > 1:
+        raise ValueError(f"Multiple num_labels indicators found in model path: {matches}")
+    
+    # Map word to number
+    num_labels_map = {
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+    }
+    
+    num_labels = num_labels_map[matches[0]]
+    print(f"Detected num_labels: {num_labels}")
     llm = LLM(
         model=args.model_path,
         runner="pooling",
         enforce_eager=True,
-        max_model_len=4096,
+        max_model_len=10000,
         tensor_parallel_size=1,
         distributed_executor_backend="mp",
-        gpu_memory_utilization=0.64,
+        gpu_memory_utilization=0.70,
         dtype="bfloat16" if selected_device.type == "cuda" else "float32",
         pooler_config={
             "pooling_type": "STEP",
@@ -138,7 +158,7 @@ def main() -> None:
             "softmax" : "true",
         },
         hf_overrides={
-            "num_labels": 3,
+            "num_labels": num_labels,
         },
         seed=args.seed,
     )

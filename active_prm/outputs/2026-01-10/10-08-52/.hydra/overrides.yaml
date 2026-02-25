@@ -1,0 +1,10 @@
+- question_dataset=/u/bjb3az/active_prm/dataset/gsm8k/main/
+- output_path=/u/bjb3az/active_prm/dataset/gsm8k/rollouts/processed.parquet
+- model=/localtmp/models/Qwen2.5-Math-7B-Instruct
+- max_num_batched_tokens=14000
+- batch_size=2048
+- tensor_model_parallel_size=2
+- n=4
+- max_prompt_length=1024
+- split=train
+- save_interval=1

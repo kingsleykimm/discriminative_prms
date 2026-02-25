@@ -5,10 +5,10 @@ from typing import Dict, List, Tuple
 import pickle as pkl
 import torch
 from datasets import load_dataset
-import math
 from tqdm import tqdm
 import numpy as np
 import os
+import time
 from prm_modelling.prm_worker import QwenPRMWorker
 from math_verify import math_metric, LatexExtractionConfig, parse, ExprExtractionConfig
 
@@ -31,71 +31,6 @@ def group_data_by_qa(dataset) -> Dict[Tuple[str, str], List[str]]:
         grouped_data[key].append(item['inputs'])
     
     return dict(grouped_data)
-
-
-def calculate_score(probabilities: torch.Tensor, score_type : str, temperature: float = 0.5) -> List[float]:
-    """
-    Calculate scores for each tensor from PRM inference.
-
-    Args:
-        tensors: List of tensors, each of shape (num_steps, num_labels)
-
-    Returns:
-        List of scores, one for each tensor
-    """
-    # TODO: Implement scoring method
-    # Placeholder implementation - replace with actual scoring logic
-    scores = []
-    for i in range(probabilities.shape[0]):
-        sample = probabilities[i]
-
-        # Handle different tensor shapes
-        if sample.dim() == 1:
-            # If 1D tensor, treat as already unrolled
-            # Check if any non-zero values exist
-            unpad_probs = sample.unsqueeze(0) if (sample != 0).any() else torch.zeros(1, probabilities.shape[-1])
-        elif sample.dim() == 2:
-            # For 2D tensors, mask out rows where all values are zero
-            # This correctly handles padding regardless of value cancellation
-            non_zero_mask = (sample.abs().sum(dim=1) != 0)
-            unpad_probs = sample[non_zero_mask].reshape(-1, probabilities.shape[-1])
-        else:
-            # Handle other cases
-            unpad_probs = sample.reshape(-1, probabilities.shape[-1])
-
-        # Ensure we have valid probabilities to work with
-        # but if it's vanilla step prm min then we should use softmax across all
-        score = torch.softmax(unpad_probs, dim =-1)
-        if unpad_probs.shape[0] == 0:
-            score = torch.Tensor(0)
-        if score_type == 'sum':
-            score = torch.exp(torch.log(unpad_probs[:, 0]).sum())
-        elif score_type == "orm":
-            score = unpad_probs[-1, 0]
-        elif score_type == 'sum_norm':
-            score = torch.exp(torch.log(unpad_probs[:, 0]).sum()) / unpad_probs.shape[0]
-        elif score_type == 'softmin':
-            p0 = unpad_probs[:, 0]
-            score = -temperature * (
-                torch.logsumexp(-p0 / temperature, dim=0) - math.log(p0.shape[0])
-            )  # (B,)
-        elif score_type == 'min':
-            score = torch.min(unpad_probs[:, 0])
-        elif score_type == 'norm':
-            positive_probs = unpad_probs[:, 0]
-            if positive_probs.shape[0] <= 1:
-                # Not enough samples for meaningful normalization
-                score = torch.min(positive_probs)
-            else:
-                mean = torch.mean(positive_probs)
-                std = torch.std(positive_probs, correction=1)  # Use sample std for n-1 degrees of freedom
-                if std == 0:
-                    score = torch.min(positive_probs)
-                else:
-                    normalized = (positive_probs - mean) / (std + 1e-8)
-                    score = torch.min(normalized)
-        scores.append(score.item())
-    return scores
 
 
 def check_correctness(inputs: str, answer: str) -> int:
@@ -123,15 +58,15 @@ def check_correctness(inputs: str, answer: str) -> int:
 
 def main():
     parser = argparse.ArgumentParser(description="Best-of-N evaluation script")
-    parser.add_argument("--parquet_file", type=str, required=True, 
+    parser.add_argument("--parquet-file", type=str, required=True, 
                        help="Path to parquet file")
-    parser.add_argument("--model_path", type=str, required=True,
+    parser.add_argument("--model-path", type=str, required=True,
                        help="Path to PRM model")
-    parser.add_argument("--batch_size", type=int, default=2,
+    parser.add_argument("--batch-size", type=int, default=2,
                        help="Batch size for inference")
-    parser.add_argument("--intermediate_save_path", type=str, default=None,
+    parser.add_argument("--intermediate-save-path", type=str, default=None,
                        help="Path to save intermediate results")
-    parser.add_argument("--score_type", type=str, default='sum')
+    parser.add_argument("--score-type", type=str, default='sum')
     parser.add_argument("--temperature", type=float, default=0.5)
     args = parser.parse_args()
     
@@ -153,6 +88,11 @@ def main():
 
     num_n = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
     results = {n : [] for n in num_n}
+    
+    # Timing variables for reward generation
+    total_reward_time = 0.0
+    num_reward_calls = 0
+    
     # Process each (question, answer) pair
     ind = 0
     for (question, answer), inputs_list in tqdm(grouped_data.items(), 
@@ -166,24 +106,35 @@ def main():
         # Perform inference
         
             # processed_generate expects already formatted text
+        # Time ONLY the reward generation
+        reward_start_time = time.time()
         tensors = prm_worker.processed_generate(
             inputs_list, 
             batch_size=args.batch_size,
             verbose=False
         )
-        # tensors has shape (n_samples, max_padded_steps, 3)
+        reward_end_time = time.time()
         
+        # Accumulate timing statistics
+        reward_generation_time = reward_end_time - reward_start_time
+        total_reward_time += reward_generation_time
+        num_reward_calls += 1
+        
+        # tensors has shape (n_samples, max_padded_steps, 3)
+
         # Synchronize after distributed generation
-        scores = calculate_score(tensors, args.score_type, args.temperature)
-        # print(scores)
-        print("scores len", len(scores), "input list len", len(inputs_list))
+        probs = tensors.float().cpu().numpy().tolist()
+        assert len(probs) == len(inputs_list), \
+            f"Mismatch: {len(probs)} probs vs {len(inputs_list)} inputs. " \
+            f"processed_generate returned wrong count (accelerate split issue?)"
+        print("probs len", len(probs), "input list len", len(inputs_list))
         for n in num_n:
             results[n].append(
                 {
                     "question": question,
                     "ground_truth": answer,
                     "model_answers" : [inp for inp in inputs_list[:min(n, len(inputs_list))]],
-                    "scores": scores[:min(n, len(scores))]
+                    "probs": probs[:min(n, len(probs))],
                 }
             )
         
@@ -193,25 +144,41 @@ def main():
         #     print(f"Error processing pair: {e}")
     
     # Synchronize before file I/O
+    is_distributed = torch.distributed.is_initialized()
+    is_main_process = (not is_distributed) or (torch.distributed.get_rank() == 0)
     
-        print("interemdiate save of results for later")
-        if args.intermediate_save_path is not None:
-            os.makedirs(os.path.dirname(args.intermediate_save_path), exist_ok=True)
-            with open(args.intermediate_save_path, "wb") as f:
-                pkl.dump(results, f)
+    if is_distributed:
+        torch.distributed.barrier()  # Ensure all ranks finish before writing
+    
+    # Print timing statistics
+    if is_main_process:
+        print("\n" + "="*60)
+        print("REWARD GENERATION TIMING STATISTICS")
+        print("="*60)
+        print(f"Total reward generation time: {total_reward_time:.2f} seconds")
+        print(f"Number of reward generation calls: {num_reward_calls}")
+        if num_reward_calls > 0:
+            print(f"Average time per call: {total_reward_time / num_reward_calls:.4f} seconds")
+        print("="*60 + "\n")
+    
+    print("intermediate save of results for later")
+    if args.intermediate_save_path is not None and is_main_process:
+        os.makedirs(os.path.dirname(args.intermediate_save_path), exist_ok=True)
+        with open(args.intermediate_save_path, "wb") as f:
+            pkl.dump(results, f)
         
-        info = {n : [] for n in num_n}
-        for n in num_n:
-            num_correct = 0
-            for result in results[n]:
-                scores = np.array(result["scores"])
-                pick = result["model_answers"][scores.argmax()]
-                is_correct = check_correctness(pick, result["ground_truth"])
-                num_correct += is_correct
-            info[n].append(num_correct / len(results[n]))
+        # info = {n : [] for n in num_n}
+        # for n in num_n:
+        #     num_correct = 0
+        #     for result in results[n]:
+        #         probs = np.array(result["probs"])
+        #         pick = result["model_answers"][probs.argmax()]
+        #         is_correct = check_correctness(pick, result["ground_truth"])
+        #         num_correct += is_correct
+        #     info[n].append(num_correct / len(results[n]))
             
-        for n in num_n:
-            print(f"Number of correct answers for n={n}: {info[n]}")
+        # for n in num_n:
+        #     print(f"Number of correct answers for n={n}: {info[n]}")
     
     # Final synchronization before exit
 

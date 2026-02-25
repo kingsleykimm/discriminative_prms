@@ -68,7 +68,11 @@ def make_step_rewards(logits, token_masks, pad_value = 0.0):
     """
     Returns per step rewards as well as the input tokens for each step
     """
-    probabilities = F.softmax(logits, dim=-1)
+    num_classes = logits.size(-1)
+    if num_classes > 1:
+        probabilities = F.softmax(logits, dim=-1)
+    else:
+        probabilities = F.sigmoid(logits)
     probabilities = probabilities * token_masks.unsqueeze(-1)  # bs, seq_len, num_labels
     # Check if token_masks has any 1 values
     if token_masks.sum() == 0:
@@ -78,14 +82,11 @@ def make_step_rewards(logits, token_masks, pad_value = 0.0):
 
     # Reshape back to batch format while keeping all num_labels
     all_scores_res = []
-    # samples = probabilities[probabilities != 0].reshape(-1, num_labels)
-    for i in range(probabilities.size(0)): 
-        sample = probabilities[i] # seq_len, num_labels
-        positive_probs = sample[sample != 0].view(-1, num_labels) # valid_tokens, num_labels
-        non_zero_elements_list = positive_probs.cpu() # tensor of shape (valid_tokens, num_labels)
-        all_scores_res.append(non_zero_elements_list)
-    # all_scores_res = torch.Tensor(all_scores_res)
-    # returns a tensor of shape (batch-size, padded_valid_tokens, 3)
+    for i in range(probabilities.size(0)):
+        mask = token_masks[i].bool()  # (seq_len,) row-level mask
+        positive_probs = probabilities[i][mask]  # (num_steps, num_labels)
+        all_scores_res.append(positive_probs.cpu())
+    # returns a tensor of shape (batch-size, padded_valid_tokens, num_labels)
     return pad_tensors_to_max_dim(all_scores_res, dim=0)
 
 def get_positive_probs(logits, token_masks, pad_value = 0.0):
@@ -93,23 +94,13 @@ def get_positive_probs(logits, token_masks, pad_value = 0.0):
     Returns per step rewards as well as the input tokens for each step
     """
     probabilities = F.softmax(logits, dim=-1)
-    
-    probabilities = probabilities * token_masks.unsqueeze(-1)  # bs, seq_len, num_labels
 
-    # Flatten the probabilities and token masks for batch processing
-    bs, seq_len, num_labels = probabilities.size()
-
-    # Reshape back to batch format while keeping all num_labels
     all_scores_res = []
-    # samples = probabilities[probabilities != 0].reshape(-1, num_labels)
-    for i in range(probabilities.size(0)): 
-        sample = probabilities[i] # seq_len, num_labels
-        positive_probs = sample[sample != 0].view(-1, num_labels)
+    for i in range(probabilities.size(0)):
+        mask = token_masks[i].bool()  # (seq_len,) row-level mask
+        positive_probs = probabilities[i][mask]  # (num_steps, num_labels)
         positive_probs = positive_probs[:, 0]  # ratio of positive to (positive + negative)
-        non_zero_elements_list = positive_probs.cpu().tolist() # tensor of shape (valid_tokens, num_labels)
-        all_scores_res.append(non_zero_elements_list)
-    # all_scores_res = torch.Tensor(all_scores_res)
-    # returns a tensor of shape (batch-size, padded_valid_tokens, 3)
+        all_scores_res.append(positive_probs.cpu().tolist())
     return all_scores_res
 
 def pad_tensors_to_max_dim(tensor_list: List[torch.Tensor], pad_value: float = 0.0, dim=0) -> torch.Tensor:
@@ -141,7 +132,9 @@ class QwenPRMWorker(ModelWorker):
         self.tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True, padding_side="left")
         self.tokenizer.pad_token = self.tokenizer.eos_token
         # if 'qwen2' in model_path.lower():
-        self.model = Qwen2ForProcessRewardModel.from_pretrained(model_path, trust_remote_code=True, **kwargs)
+        self.model = Qwen2ForProcessRewardModel.from_pretrained(model_path, 
+        attn_implementation="flash_attention_2", torch_dtype=torch.bfloat16, 
+        trust_remote_code=True, **kwargs)
         # elif 'qwen3' in model_path.lower():
         #     self.model = Qwen3ForProcessRewardModel.from_pretrained(model_path, trust_remote_code=True, **kwargs)
         self.model = self.accelerator.prepare(self.model).eval()
@@ -178,7 +171,8 @@ class QwenPRMWorker(ModelWorker):
                 batch_logits += step_reward
 
             batch_logits = gather_object(batch_logits)
-            total_outputs += batch_logits
+            # Trim padding duplicates added by split_between_processes for uneven splits
+            total_outputs += batch_logits[:len(batch)]
             if verbose and i == 0:
                 print("Example:\n" f"Input: {batch[0]}\n" f"Output: {total_outputs[0]}\n")
             gc.collect()
@@ -192,17 +186,20 @@ class QwenPRMWorker(ModelWorker):
         batch_size = batch_size * self.accelerator.num_processes
         for i in tqdm(range((len(prompts) + batch_size - 1) // batch_size), desc="Generating", disable=not verbose):
             batch = prompts[i * batch_size : min((i + 1) * batch_size, len(prompts))]
-            batch_logits = []
+            batch_results = []
             with self.accelerator.split_between_processes(batch) as batch_per_device:
                 model_inputs = tokenizer(batch_per_device, return_tensors="pt", padding=True).to(model.device)
                 outputs = model.forward(**model_inputs)
                 pred_mask = model_inputs["input_ids"] == self.rr_token_id
                 step_reward = make_step_rewards(outputs[0], pred_mask)
-                total_outputs.append(step_reward)
+                batch_results.append(step_reward)
+            # Gather per-batch to maintain correct ordering
+            batch_results = gather_object(batch_results)
+            total_outputs.extend(batch_results)
             if verbose and i == 0:
                 print("Example:\n" f"Input: {batch[0]}\n" f"Output: {total_outputs[0]}\n")
             gc.collect()
             torch.cuda.empty_cache()
-        total_outputs = gather_object(total_outputs)
         total_outputs = pad_tensors_to_max_dim(total_outputs, dim=1)
-        return total_outputs
+        # Trim padding duplicates added by split_between_processes for uneven splits
+        return total_outputs[:len(prompts)]

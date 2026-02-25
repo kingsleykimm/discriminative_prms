@@ -4,11 +4,12 @@ Script to parse formatted outputs and create JSON objects.
 
 Expected input format: Lines containing file paths and results like:
 Processing /path/to/model/benchmark_rollouts_*.pkl...
+Score type: {score_type}, Temperature: ...
   Processing n=X...
     Result: (mean, variance)
 Info {n1: (mean1, var1), n2: (mean2, var2), ...}
 
-Output JSON structure (saved to {model_name}.json):
+Output JSON structure (saved to {model_name}_{score_type}.json):
 {
     "benchmark_name": {
         n: [mean, variance],
@@ -78,6 +79,16 @@ def extract_benchmark_name(file_path: str) -> str:
     return filename
 
 
+def extract_score_type(line: str) -> str:
+    """Extract score type from 'Score type: {type}, ...' line."""
+    # Pattern to match "Score type: word"
+    pattern = r'Score type:\s*(\w+)'
+    match = re.search(pattern, line)
+    if match:
+        return match.group(1)
+    return None
+
+
 def parse_numpy_tuple(tuple_str: str) -> Tuple[float, float]:
     """Parse numpy tuple string like '(np.float64(0.123), np.float64(0.002))' to (float, float)."""
     # Extract float values from numpy.float64() calls
@@ -129,6 +140,7 @@ def parse_output_file(file_path: str) -> Dict[str, Any]:
     results = {}
     current_model = None
     current_benchmark = None
+    current_score_type = None
     
     try:
         with open(file_path, 'r') as f:
@@ -145,6 +157,7 @@ def parse_output_file(file_path: str) -> Dict[str, Any]:
             file_path_in_line = line.replace('Processing ', '').replace('...', '')
             current_model = extract_model_name(file_path_in_line)
             current_benchmark = extract_benchmark_name(file_path_in_line)
+            current_score_type = None  # Reset score type for new file
             
             # Initialize nested structure (model -> benchmark)
             if current_model not in results:
@@ -152,10 +165,20 @@ def parse_output_file(file_path: str) -> Dict[str, Any]:
             if current_benchmark not in results[current_model]:
                 results[current_model][current_benchmark] = {}
         
+        # Check for Score type line
+        elif line.startswith('Score type:'):
+            score_type = extract_score_type(line)
+            if score_type:
+                current_score_type = score_type
+        
         # Check for Info line with complete results
         elif line.startswith('Info {') and current_model and current_benchmark:
             benchmark_results = parse_info_line(line)
             results[current_model][current_benchmark].update(benchmark_results)
+            
+            # Store score type in results if available
+            if current_score_type and 'score_type' not in results[current_model]:
+                results[current_model]['score_type'] = current_score_type
     
     return results
 
@@ -201,7 +224,15 @@ Examples:
     
     # Write separate JSON file for each model
     for model_name, model_data in results.items():
-        filename = f"{model_name}.json"
+        # Extract score_type if present
+        score_type = model_data.pop('score_type', None)
+        
+        # Build filename with score type appended
+        if score_type:
+            filename = f"{model_name}_{score_type}.json"
+        else:
+            filename = f"{model_name}.json"
+        
         filepath = os.path.join(output_dir, filename)
         
         try:

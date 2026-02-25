@@ -1,0 +1,10 @@
+- question_dataset=/localtmp/bestofn/minervamath
+- output_path=/localtmp/bestofn/minervamath_rollouts/qwen7b_train.parquet
+- model=/localtmp/models/Qwen2.5-Math-7B-Instruct
+- max_num_batched_tokens=14000
+- batch_size=2048
+- tensor_model_parallel_size=2
+- n=256
+- max_prompt_length=1024
+- split=test
+- save_interval=1

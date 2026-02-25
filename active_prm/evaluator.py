@@ -19,7 +19,7 @@ _VERIFY_FUNC = math_metric(
 )
 
 
-def calculate_score(probabilities: List[np.ndarray], score_type: str, temperature: float = 0.5) -> List[float]:
+def calculate_score(probabilities: List[np.ndarray], model_answers: List[str], score_type: str, temperature: float = 0.5) -> List[float]:
     """
     Calculate aggregated scores from raw step probabilities.
 
@@ -32,23 +32,26 @@ def calculate_score(probabilities: List[np.ndarray], score_type: str, temperatur
         List of aggregated scores
     """
     scores: List[float] = []
-    for i in range(len(probabilities)):
-        unpad_probs = torch.tensor(probabilities[i])
-
-        num_labels = unpad_probs.shape[-1]
-        if unpad_probs.shape[0] == 0:
-            score = torch.tensor(0.0)
-        elif num_labels > 1:
-            unpad_probs = torch.softmax(unpad_probs, dim=-1)
-        else:
-            unpad_probs = torch.sigmoid(unpad_probs)
+    assert len(probabilities) >= len(model_answers), \
+        f"probs length {len(probabilities)} < model_answers length {len(model_answers)}"
+    for i in range(len(model_answers)):
+        model_answer = model_answers[i]
+        num_steps = model_answer.count("<extra_0>")
+        unpad_probs = torch.tensor(probabilities[i][:num_steps])
+        # unpad_probs = - torch.log(1 - unpad_probs)
+        # if unpad_probs.shape[0] == 0:
+        #     score = torch.tensor(0.0)
+        # elif num_labels > 1:
+        #     unpad_probs = torch.softmax(unpad_probs, dim=-1)
+        # else:
+        #     unpad_probs = torch.sigmoid(unpad_probs)
 
         if score_type == "sum":
             score = torch.log(unpad_probs[:, 0]).sum()
         elif score_type == "orm":
             score = unpad_probs[-1, 0]
         elif score_type == "sum_norm":
-            score = torch.mean(unpad_probs[:, 0])
+            score = torch.mean(torch.log(unpad_probs[:, 0]))
         elif score_type == "softmin":
             p0 = unpad_probs[:, 0]
             score = -temperature * (torch.logsumexp(-p0 / temperature, dim=0) - math.log(p0.shape[0]))
@@ -136,7 +139,7 @@ def precompute_results_data(results_1024: List, score_type: str, temperature: fl
         # Handle both new format (probs) and old format (scores) for backwards compatibility
         if "probs" in result:
             probs = result["probs"]
-            scores = np.asarray(calculate_score(probs, score_type, temperature))
+            scores = np.asarray(calculate_score(probs, model_answers, score_type, temperature))
         else:
             scores = np.asarray(result["scores"])
 
@@ -211,7 +214,7 @@ def get_default_mp_start_method():
 def process_n_value_parallel(
     preprocessed_data: List[Dict],
     n,
-    num_samples=128,
+    num_samples=64,
     num_processes=None,
     base_seed=42,
     sample=True,

@@ -109,7 +109,7 @@ def prm_vllm(reward_model_path, subsets="gsm8k,math,olympiadbench,omnimath", rat
                 "softmax" : "true",
               },
               hf_overrides = {
-                "num_labels" : 3,
+                "num_labels" : 1,
               }
               )
     def _process_data(example):
@@ -179,7 +179,7 @@ def prm_entrypoint(reward_model_path, subsets="gsm8k,math,olympiadbench,omnimath
     if rating_threshold is not None:
         thresholds = _get_list(rating_threshold)
     else:
-        thresholds = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.85, 0.9, 0.95, 0.97, 0.98]
+        thresholds = np.linspace(0, 1, 10000)
 
     # TODO: THE FOLLOWING CODE IS NOT WORKING FOR JUDER
     best_threshold = None
@@ -194,27 +194,29 @@ def prm_entrypoint(reward_model_path, subsets="gsm8k,math,olympiadbench,omnimath
         prompts = [_process_data(row) for row in process_bench.data]
         texts = tokenizer.apply_chat_template(prompts, tokenize=False)
         outputs = llm.reward(texts)
+        # import code; code.interact(local=dict(globals(), **locals()))
         # logits is now a tensor, where the second dim is padded
-        if i == 0:
-            f1_list, pos_list, neg_list = [], [], []
-            for threshold in thresholds:
-                preds = [one_head_predict(logit.outputs.data, float(threshold)) for logit in outputs]
-                pos, neg, f1 = process_bench.process_results(preds)
-                # print(f"F1 score: {acc:.4f} for {subset}")
-                f1_list.append(f1)
-                pos_list.append(pos)
-                neg_list.append(neg)
-            best_threshold = thresholds[np.argmax(f1_list)]
-            print(f"Best F1: {max(f1_list):.4f} for {subset}, use this one {best_threshold} as the best threshold")
-            print(
-                f"Positive: {pos_list[np.argmax(f1_list)]:.4f}, Negative: {neg_list[np.argmax(f1_list)]:.4f}, F1: {f1_list[np.argmax(f1_list)]:.4f} for {subset}"
-            )
-            average_f1.append(f1_list[np.argmax(f1_list)])
-        else:
-            preds = [one_head_predict(logit.outputs.data, best_threshold) for logit in outputs]
+        # if i == 0:
+        f1_list, pos_list, neg_list = [], [], []
+        for threshold in thresholds:
+
+            preds = [one_head_predict(logit.outputs.data, float(threshold)) for logit in outputs]
             pos, neg, f1 = process_bench.process_results(preds)
-            print(f"Positive: {pos:.4f}, Negative: {neg:.4f}, F1: {f1:.4f} for {subset}")
-            average_f1.append(f1)
+            # print(f"F1 score: {acc:.4f} for {subset}")
+            f1_list.append(f1)
+            pos_list.append(pos)
+            neg_list.append(neg)
+        best_threshold = thresholds[np.argmax(f1_list)]
+        print(f"Best F1: {max(f1_list):.4f} for {subset}, use this one {best_threshold} as the best threshold")
+        print(
+            f"Positive: {pos_list[np.argmax(f1_list)]:.4f}, Negative: {neg_list[np.argmax(f1_list)]:.4f}, F1: {f1_list[np.argmax(f1_list)]:.4f} for {subset}"
+        )
+        average_f1.append(f1_list[np.argmax(f1_list)])
+        # else:
+        #     preds = [one_head_predict(logit.outputs.data, best_threshold) for logit in outputs]
+        #     pos, neg, f1 = process_bench.process_results(preds)
+        #     print(f"Positive: {pos:.4f}, Negative: {neg:.4f}, F1: {f1:.4f} for {subset}")
+        #     average_f1.append(f1)
     print(f"Average F1: {np.mean(average_f1):.4f}")
     seed_outputs.append(np.mean(average_f1))
 
