@@ -1,21 +1,25 @@
 # Evaluation Pipeline
 
+> **Note:** Ensure you are using the **evaluation** virtual environment (`uv sync --extra eval`). Training and evaluation require incompatible package versions — see [README.md](README.md#installation) for details.
+>
+> **Important:** vLLM 0.11.0 must be patched for 3-label PRM scoring. See [README.md](README.md#5-vllm-patch-for-3-label-prm) for instructions.
+
 This document describes how to run the full evaluation pipeline for Best-of-N experiments using PRM models.
 
 ## Overview
 
 The pipeline consists of four stages:
 
-1. **bon.py** - Run inference to score trajectories and save raw probabilities
+1. **bestofn.py** - Run inference to score trajectories and save raw probabilities
 2. **evaluator.py** - Aggregate probabilities and compute Best-of-N metrics
 3. **outputs.py** - Parse evaluation outputs into structured JSON
 4. **graph.py** - Generate comparison plots from JSON files
 
 See `scripts/eval/bestofn.sh` for a complete example of running steps 1-2, and `scripts/eval/search.sh` for running evaluation only.
 
-## Step 1: Generate Raw Probabilities with bon.py
+## Step 1: Generate Raw Probabilities with bestofn.py
 
-`bon.py` runs single-GPU inference on rollout data using a PRM model and saves raw step-level probabilities for later aggregation.
+`bestofn.py` runs single-GPU inference on rollout data using a PRM model and saves raw step-level probabilities for later aggregation.
 
 ### Arguments
 
@@ -49,7 +53,7 @@ The pickle file contains a dictionary keyed by N values (1, 2, 4, ..., 1024), wh
 
 | Argument | Description | Default |
 |----------|-------------|---------|
-| `--file` | Path to pickle file from bon.py | Required |
+| `--file` | Path to pickle file from bestofn.py | Required |
 | `--score-type` | Aggregation strategy | `min` |
 | `--temperature` | Temperature for softmin | 0.5 |
 | `--sample` | Enable random sampling | False |
@@ -144,7 +148,7 @@ python graph.py --json_files ./model_perfs/*.json --file_name comparison_plot.pn
 
 ### scripts/eval/bestofn.sh
 
-Full pipeline: runs `bon.py` to generate raw probabilities, then `evaluator.py` to compute metrics.
+Full pipeline: runs `bestofn.py` to generate raw probabilities, then `evaluator.py` to compute metrics.
 
 ```bash
 bash scripts/eval/bestofn.sh > results.out 2>&1
@@ -165,7 +169,7 @@ Both scripts have configurable variables at the top:
 
 ## Tips
 
-- **Re-aggregation**: Since bon.py saves raw probabilities, you can try different `--score-type` values without re-running inference
+- **Re-aggregation**: Since bestofn.py saves raw probabilities, you can try different `--score-type` values without re-running inference
 - **Sampling**: Use `--sample` with `--num-samples 128` for confidence intervals; omit for deterministic top-k selection
 - **Parallelism**: `evaluator.py` automatically uses multiprocessing; set `--num-processes` to limit CPU usage
 - **Naming**: The output JSON filename is derived from the directory structure and score type suffix

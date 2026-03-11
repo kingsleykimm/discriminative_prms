@@ -19,10 +19,10 @@ module load miniforge
 
 conda activate active_prm
 
-/scratch/bjb3az/.conda/envs/active_prm/bin/accelerate launch --mixed_precision bf16 \
+<your_conda_env>/bin/accelerate launch --mixed_precision bf16 \
 -m mr_eval \
 --model active_prm_min \
---model_args pretrained=/scratch/bjb3az/active_prm/models/min_loss \
+--model_args pretrained=<your_model_dir>/min_loss \
 --task_name prmtest_classified \
 --verbosity INFO \
 --output_path ./scripts/logs/prmtest_classified/min_loss.jsonl

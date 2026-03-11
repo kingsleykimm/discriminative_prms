@@ -226,4 +226,4 @@ if __name__ == "__main__":
 
     fire.Fire({"prm": prm_entrypoint, "prm_vllm": prm_vllm})
 
-# python processbench.py prm --reward_model_path /scratch/bjb3az/active_prm/models/vanilla_prm_full --rating_threshold=0.4,0.5,0.6 --binary=True 
+# python processbench.py prm --reward_model_path <your_model_dir>/vanilla_prm_full --rating_threshold=0.4,0.5,0.6 --binary=True 

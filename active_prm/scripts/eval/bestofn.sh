@@ -8,59 +8,59 @@ nvidia-smi
 
 dataset_paths=(
 
-    # /scratch/bjb3az/active_prm/dataset/bestofn/numinamath_cot/processed.parquet
-    /localtmp/bestofn/aimo_rollouts/processed.parquet
-    /localtmp/bestofn/aime_2025_rollouts/processed.parquet
-    /localtmp/bestofn/math_500_rollouts/processed.parquet
-    /localtmp/bestofn/aime_2024_rollouts/processed.parquet
+    # <your_data_dir>/bestofn/numinamath_cot/processed.parquet
+    <your_data_dir>/aimo_rollouts/processed.parquet
+    <your_data_dir>/aime_2025_rollouts/processed.parquet
+    <your_data_dir>/math_500_rollouts/processed.parquet
+    <your_data_dir>/aime_2024_rollouts/processed.parquet
     # Add more dataset paths here as needed
-    # /scratch/bjb3az/active_prm/dataset/bestofn/other_dataset/processed.parquet
+    # <your_data_dir>/bestofn/other_dataset/processed.parquet
 )
 
 model_paths=(
-    "/localtmp/models/vanilla_step_7b_three/"
-    # "/localtmp/models/vanilla_step_7b_geo_mean/"
-    # "/localtmp/models/Qwen2.5-Math-PRM-1.5B-Three_min/"
-    # "/localtmp/models/Qwen2.5-Math-PRM-1.5B-One_softmin/"
-    # "/localtmp/models/vanilla_step_1.5b_three/"
-    # "/localtmp/models/Qwen2.5-Math-PRM-1.5B-One_orm/"
-    # "/localtmp/models/Qwen2.5-Math-PRM-1.5B-One_softmin_t1e-5/"
-        # /scratch/bjb3az/active_prm/models/prod_loss_filtered
-    # /scratch/bjb3az/active_prm/models/traj_loss
-    # /scratch/bjb3az/active_prm/models/ours_full
-    # /scratch/bjb3az/active_prm/models/lightman/_full
-    # /scratch/bjb3az/active_prm/models/min_loss
-    # /scratch/bjb3az/active_prm/models/vanilla_prm_full
-    # /scratch/bjb3az/active_prm/models/vanilla_30k
-    # /scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three
-    # /scratch/bjb3az/active_prm/models/min_loss
-    # /scratch/bjb3az/active_prm/models/mixed_loss_filtered
-    # /scratch/bjb3az/active_prm/models/prod_loss_filtered
-    # /scratch/bjb3az/active_prm/models/traj_loss_filtered
+    "<your_model_dir>/vanilla_step_7b_three/"
+    # "<your_model_dir>/vanilla_step_7b_geo_mean/"
+    # "<your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three_min/"
+    # "<your_model_dir>/Qwen2.5-Math-PRM-1.5B-One_softmin/"
+    # "<your_model_dir>/vanilla_step_1.5b_three/"
+    # "<your_model_dir>/Qwen2.5-Math-PRM-1.5B-One_orm/"
+    # "<your_model_dir>/Qwen2.5-Math-PRM-1.5B-One_softmin_t1e-5/"
+        # <your_model_dir>/prod_loss_filtered
+    # <your_model_dir>/traj_loss
+    # <your_model_dir>/ours_full
+    # <your_model_dir>/lightman/_full
+    # <your_model_dir>/min_loss
+    # <your_model_dir>/vanilla_prm_full
+    # <your_model_dir>/vanilla_30k
+    # <your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three
+    # <your_model_dir>/min_loss
+    # <your_model_dir>/mixed_loss_filtered
+    # <your_model_dir>/prod_loss_filtered
+    # <your_model_dir>/traj_loss_filtered
 )
 
 intermediate_save_base_paths=(
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-One_min_no_max_ml/"
-    "/localtmp/bestofn/vanilla_step_7b_three/"
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Three_min/"
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-One_softmin/"
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Two_min/"
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Three_min/"
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Four_min/"
-    # "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-One_prod/"
-    # "/localtmp/bestofn/vanilla_step_1.5b/"
-    # /localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-One_orm/
-    # /u/bjb3az/active_prm/dataset/bestofn/traj_loss_7b_min_logit
-    # /scratch/bjb3az/active_prm/dataset/bestofn/traj_loss
-    # /scratch/bjb3az/active_prm/dataset/bestofn/ours_full
-    # /scratch/bjb3az/active_prm/models/min_loss
-    # /scratch/bjb3az/active_prm/models/vanilla_prm_full
-    # /scratch/bjb3az/active_prm/dataset/bestofn/lightman_full
-    # /scratch/bjb3az/active_prm/dataset/bestofn/min_loss
-    # /scratch/bjb3az/active_prm/dataset/bestofn/vanilla_30k
-    # /scratch/bjb3az/active_prm/dataset/bestofn/mixed_loss_filtered
-    # /scratch/bjb3az/active_prm/dataset/bestofn/prod_loss_filtered
-    # /scratch/bjb3az/active_prm/dataset/bestofn/traj_loss_filtered
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-One_min_no_max_ml/"
+    "<your_data_dir>/vanilla_step_7b_three/"
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Three_min/"
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-One_softmin/"
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Two_min/"
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Three_min/"
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Four_min/"
+    # "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-One_prod/"
+    # "<your_data_dir>/vanilla_step_1.5b/"
+    # <your_data_dir>/Qwen2.5-Math-PRM-1.5B-One_orm/
+    # <your_data_dir>/bestofn/traj_loss_7b_min_logit
+    # <your_data_dir>/bestofn/traj_loss
+    # <your_data_dir>/bestofn/ours_full
+    # <your_model_dir>/min_loss
+    # <your_model_dir>/vanilla_prm_full
+    # <your_data_dir>/bestofn/lightman_full
+    # <your_data_dir>/bestofn/min_loss
+    # <your_data_dir>/bestofn/vanilla_30k
+    # <your_data_dir>/bestofn/mixed_loss_filtered
+    # <your_data_dir>/bestofn/prod_loss_filtered
+    # <your_data_dir>/bestofn/traj_loss_filtered
 )
 # 
 # conda activate active_prm
@@ -79,10 +79,10 @@ done
 
 # # Example files to evaluate (update paths as needed)
 # files=(
-#     "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Two_min/aimo_rollouts.pkl"
-#     "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Two_min/aime_2024_rollouts.pkl"
-#     "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Two_min/aime_2025_rollouts.pkl"
-#     "/localtmp/bestofn/Qwen2.5-Math-PRM-1.5B-Two_min/math_500_rollouts.pkl"
+#     "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Two_min/aimo_rollouts.pkl"
+#     "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Two_min/aime_2024_rollouts.pkl"
+#     "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Two_min/aime_2025_rollouts.pkl"
+#     "<your_data_dir>/Qwen2.5-Math-PRM-1.5B-Two_min/math_500_rollouts.pkl"
 # )
 
 # # Aggregation strategy: min, sum, sum_norm, softmin, orm, norm

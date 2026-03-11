@@ -666,26 +666,26 @@ def act_prm_dataset_processing(dataset_path, tokenizer, output_path, max_prompt_
         print(ds[split][0])
 
 if __name__ == '__main__':
-    # model_path = '/scratch/bjb3az/active_prm/models/DeepSeek-R1-Distill-Qwen-1.5B-PRM'
+    # model_path = '<your_model_dir>/DeepSeek-R1-Distill-Qwen-1.5B-PRM'
     tokenizer = AutoTokenizer.from_pretrained('/localtmp/models/Qwen2.5-Math-7B-Instruct')
     # openthoughts_rollout_processing(
-    #     dataset_path='/u/bjb3az/active_prm/dataset/gsm8k/main',
+    #     dataset_path='<your_data_dir>/gsm8k/main',
     #     tokenizer=tokenizer,
     #     max_chunk_length=410,
     #     max_prompt_length=4096,
-    #     output_path='/u/bjb3az/active_prm/dataset/gsm8k/processed.parquet'
+    #     output_path='<your_data_dir>/gsm8k/processed.parquet'
     # )
     openthoughts_rollout_processing(
-      dataset_path='/u/bjb3az/active_prm/dataset/gsm8k/rollouts/test/',
+      dataset_path='<your_data_dir>/gsm8k/rollouts/test/',
       tokenizer=tokenizer,
       max_chunk_length=410,
       max_prompt_length=4096,
-      output_path='/u/bjb3az/active_prm/dataset/gsm8k/rollouts/test/train.parquet'
+      output_path='<your_data_dir>/gsm8k/rollouts/test/train.parquet'
   )
     # act_prm_dataset_processing(
-    #     dataset_path='/scratch/bjb3az/active_prm/dataset/actprm_modified/',
+    #     dataset_path='<your_data_dir>/actprm_modified/',
     #     tokenizer=tokenizer,
-    #     output_path='/scratch/bjb3az/active_prm/dataset/actprm_modified/',
+    #     output_path='<your_data_dir>/actprm_modified/',
     #     max_prompt_length=4096
     # )
     

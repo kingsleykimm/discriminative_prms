@@ -9,10 +9,10 @@
 
 # List of pickle files to evaluate (containing raw probabilities from bon.py)
 files=(
-    "/localtmp/bestofn/vanilla_step_7b_three/aimo_rollouts.pkl"
-    "/localtmp/bestofn/vanilla_step_7b_three/aime_2024_rollouts.pkl"
-    "/localtmp/bestofn/vanilla_step_7b_three/aime_2025_rollouts.pkl"
-    "/localtmp/bestofn/vanilla_step_7b_three/math_500_rollouts.pkl"
+    "<your_data_dir>/vanilla_step_7b_three/aimo_rollouts.pkl"
+    "<your_data_dir>/vanilla_step_7b_three/aime_2024_rollouts.pkl"
+    "<your_data_dir>/vanilla_step_7b_three/aime_2025_rollouts.pkl"
+    "<your_data_dir>/vanilla_step_7b_three/math_500_rollouts.pkl"
 )
 
 # Aggregation strategy: min, sum, sum_norm, softmin, orm, norm

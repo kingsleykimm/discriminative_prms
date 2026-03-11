@@ -28,14 +28,14 @@ fi
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
 export VLLM_RPC_TIMEOUT=50000
 
-output_path="/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/${output_name}.parquet";
+output_path="<your_data_dir>/openthoughts_rollouts/${output_name}.parquet";
 
-/scratch/bjb3az/.conda/envs/active_prm/bin/python -m active_prm.rollout \
+<your_conda_env>/bin/python -m active_prm.rollout \
     verifier=True \
     is_traj=$is_traj \
-    model=/scratch/bjb3az/active_prm/models/QwQ-32B \
-    question_dataset=/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/filtered_qwen7b \
-    output_path=/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/filtered_qwen7b \
+    model=<your_model_dir>/QwQ-32B \
+    question_dataset=<your_data_dir>/openthoughts_rollouts/filtered_qwen7b \
+    output_path=<your_data_dir>/openthoughts_rollouts/filtered_qwen7b \
     tensor_model_parallel_size=4 \
     max_num_seqs=512 \
     reasoning_parser=qwen3 \

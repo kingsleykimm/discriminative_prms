@@ -15,11 +15,11 @@
 module load cuda/12.4
 module load gcc/14.2.0
 module load miniforge
-accelerate_path=/scratch/bjb3az/.conda/envs/active_prm/bin/accelerate
+accelerate_path=<your_conda_env>/bin/accelerate
 conda activate active_prm
 
-export WANDB_API_KEY='f62403f47c9ed980fe4dcd7b898426121794ae40'
-export HF_HOME="/scratch/bjb3az/.cache/datasets"
+export WANDB_API_KEY=${WANDB_API_KEY}
+export HF_HOME="${HF_HOME}"
 
 GPUS_PER_NODE=8
 batch_size=128
@@ -33,7 +33,7 @@ WORLD_SIZE=$(($GPUS_PER_NODE*$NNODES))
 # per_device_train_batch_size=$((batch_size / WORLD_SIZE))
 per_device_train_batch_size=4
 
-LAUNCHER="/scratch/bjb3az/.conda/envs/active_prm/bin/accelerate launch \
+LAUNCHER="<your_conda_env>/bin/accelerate launch \
     --multi_gpu \
     --num_machines $NNODES \
     --num_processes $WORLD_SIZE \
@@ -48,10 +48,10 @@ LAUNCHER="/scratch/bjb3az/.conda/envs/active_prm/bin/accelerate launch \
     "
 CMD="\
     -m active_prm.main -- \
-    trainer.prm_path=/scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-7B-Binary\
+    trainer.prm_path=<your_model_dir>/Qwen2.5-Math-PRM-7B-Binary\
     trainer.human_labeller.human_labeller_type='testing_dummy' \
     trainer.training_args.per_device_train_batch_size=$per_device_train_batch_size \
-    data.train_dataset=/scratch/bjb3az/active_prm/dataset/actprm_modified \
+    data.train_dataset=<your_data_dir>/actprm_modified \
     
 "
 SRUN_ARGS=" \

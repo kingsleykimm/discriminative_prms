@@ -9,5 +9,17 @@ outputs/**
 training_runs/** 
 
 *.png
+*.pkl
 
-PRMBench**
+# Experiment results
+model_perfs/
+final_graphs/
+
+# PRMBench generated content
+eval/PRMBench/.venv/
+eval/PRMBench/logs/
+eval/PRMBench/__pycache__/
+
+# Scratch
+scratch_output/
+.claude/

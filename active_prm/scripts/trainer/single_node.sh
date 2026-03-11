@@ -14,21 +14,21 @@
 #SBATCH --error=active_prm.err
 
 env_name=active_prm
-python_path=/scratch/bjb3az/.conda/envs/active_prm/bin/python
+python_path=<your_conda_env>/bin/python
 
 module load cuda/12.4
 module load gcc/13.3.0
 
 
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
-export WANDB_API_KEY='f62403f47c9ed980fe4dcd7b898426121794ae40'
-export HF_HOME="/scratch/bjb3az/.cache/datasets"
+export WANDB_API_KEY=${WANDB_API_KEY}
+export HF_HOME="${HF_HOME}"
 vllm_cpus=4
 vllm_num_gpus=2
 trainer_num_gpus=2
 trainer_cpus=4
-vllm_path=/scratch/bjb3az/.conda/envs/active_prm/bin/vllm
-accelerate_path=/scratch/bjb3az/.conda/envs/active_prm/bin/accelerate
+vllm_path=<your_conda_env>/bin/vllm
+accelerate_path=<your_conda_env>/bin/accelerate
 
 gpu_list=(${CUDA_VISIBLE_DEVICES//,/ })
 
@@ -50,10 +50,10 @@ srun --overlap --gres=gpu:$vllm_num_gpus env CUDA_VISIBLE_DEVICES=$vllm_gpus $vl
 
 srun --overlap --gres=gpu:$trainer_num_gpus env CUDA_VISIBLE_DEVICES=$trainer_gpus \
     $accelerate_path launch --config_file active_prm/config/accelerate_config.yaml -m active_prm.main --\
-    trainer.prm_path=/scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three \
+    trainer.prm_path=<your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three \
     trainer.human_labeller.human_labeller_type='local' \
-    data.train_dataset=/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/filtered_qwen7b 
+    data.train_dataset=<your_data_dir>/openthoughts_rollouts/filtered_qwen7b 
 
 # start up the vllm rollout engine on a separate two gpu cluster, we're using Qwen 32B
-# CUDA_VISIBLE_DEVICES=0,1 /scratch/bjb3az/.conda/envs/active_prm/bin/trl vllm-serve --model /scratch/bjb3az/active_prm/models/Qwen3-8B --tensor_parallel_size 2 --gpu_memory_utilization 0.8 --max_model_len 16000
+# CUDA_VISIBLE_DEVICES=0,1 <your_conda_env>/bin/trl vllm-serve --model <your_model_dir>/Qwen3-8B --tensor_parallel_size 2 --gpu_memory_utilization 0.8 --max_model_len 16000
 # start up the actual script

@@ -18,12 +18,12 @@ module load cuda/12.4.1
 module load miniforge
 
 conda activate active_prm
-data_output=/scratch/bjb3az/active_prm/training_runs/lightman_selection_full.pkl
-# output_dir=/scratch/bjb3az/active_prm/outputs/train_selector/large_selector/
+data_output=<your_project_dir>/training_runs/lightman_selection_full.pkl
+# output_dir=<your_project_dir>/outputs/train_selector/large_selector/
 
-/scratch/bjb3az/.conda/envs/active_prm/bin/python offline_selection.py \
-    trainer.prm_path=/scratch/bjb3az/active_prm/models/vanilla_prm_full \
-    data.train_dataset='/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b' \
+<your_conda_env>/bin/python offline_selection.py \
+    trainer.prm_path=<your_model_dir>/vanilla_prm_full \
+    data.train_dataset='<your_data_dir>/openthoughts_rollouts/labelled_qwen7b' \
     data.number_points=-1 \
     trainer.active_prm.k1=1.0 \
     trainer.active_prm.k2=1.0 \

@@ -1,18 +1,18 @@
 
 
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
-export WANDB_API_KEY='f62403f47c9ed980fe4dcd7b898426121794ae40'
+export WANDB_API_KEY=${WANDB_API_KEY}
 export HYDRA_FULL_ERROR=1
 
-# question_dataset=/scratch/bjb3az/active_prm/dataset/OpenThoughts-114k-math/data
-question_dataset=/localtmp/bestofn/minervamath
-# output_path=/scratch/bjb3az/active_prm/openthoughts_rollouts/qwen7b_train.parquet
-output_path=/localtmp/bestofn/minervamath_rollouts/qwen7b_train.parquet
+# question_dataset=<your_data_dir>/OpenThoughts-114k-math/data
+question_dataset=<your_data_dir>/minervamath
+# output_path=<your_project_dir>/openthoughts_rollouts/qwen7b_train.parquet
+output_path=<your_data_dir>/minervamath_rollouts/qwen7b_train.parquet
 
 python rollout.py \
     question_dataset=$question_dataset \
     output_path=$output_path\
-    model=/localtmp/models/Qwen2.5-Math-7B-Instruct \
+    model=<your_model_dir>/Qwen2.5-Math-7B-Instruct \
     max_num_batched_tokens=14000 \
     batch_size=2048 \
     tensor_model_parallel_size=2 \

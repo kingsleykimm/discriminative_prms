@@ -283,7 +283,7 @@ if __name__ == "__main__":
 # collect 6k offline labels and run train that, while also doing the 30k and comparing performance
 # First determine a small validation set to determine k1,k2,k3, maybe like 7500 problems on the heldout testset of 1000
 # or think of a better way to do this as well - then we can scale up and copy the graph from let's verify step by step
-#accelerate launch --num_processes=2 -m active_prm.offline_selection -- trainer.prm_path=/scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three_Selector trainer.active_prm.k1=0.2 trainer.active_prm.k2=0 trainer.active_prm.k3=0 data.train_dataset='/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b' data.number_points=512
+#accelerate launch --num_processes=2 -m active_prm.offline_selection -- trainer.prm_path=<your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three_Selector trainer.active_prm.k1=0.2 trainer.active_prm.k2=0 trainer.active_prm.k3=0 data.train_dataset='<your_data_dir>/openthoughts_rollouts/labelled_qwen7b' data.number_points=512
 """
-accelerate launch --num_processes=2 offline_selection.py -- trainer.prm_path=/scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three_Selector trainer.active_prm.k1=0.2 trainer.active_prm.k2=0.2 trainer.active_prm.k3=0.2 data.train_dataset='/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b' data.number_points=30000 data.resume_index=10000
+accelerate launch --num_processes=2 offline_selection.py -- trainer.prm_path=<your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three_Selector trainer.active_prm.k1=0.2 trainer.active_prm.k2=0.2 trainer.active_prm.k3=0.2 data.train_dataset='<your_data_dir>/openthoughts_rollouts/labelled_qwen7b' data.number_points=30000 data.resume_index=10000
 """

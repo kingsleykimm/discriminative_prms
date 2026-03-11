@@ -1,29 +1,29 @@
 
 
 # conda activate active_prm
-# data_output=/scratch/bjb3az/active_prm/training_runs/6_gpu_test.pkl
-# data_output=/scratch/bjb3az/active_prm/training_runs/lightman_selection_full.pkl
-# data_path=/scratch/bjb3az/active_prm/training_runs/ours_full.pkl
+# data_output=<your_project_dir>/training_runs/6_gpu_test.pkl
+# data_output=<your_project_dir>/training_runs/lightman_selection_full.pkl
+# data_path=<your_project_dir>/training_runs/ours_full.pkl
 
 # Define arrays of model names and config files
 model_names=(
-    # "/localtmp/models/Qwen2.5-Math-PRM-1.5B-One"
-    "/localtmp/models/Qwen2.5-Math-7B-PRM-Single/"
+    # "<your_model_dir>/Qwen2.5-Math-PRM-1.5B-One"
+    "<your_model_dir>/Qwen2.5-Math-7B-PRM-Single/"
     # Add more model paths here
-    # "/localtmp/models/another_model/"
+    # "<your_model_dir>/another_model/"
 )
 
 config_files=(
-    "/u/bjb3az/active_prm/active_prm/config/7b_config.json"
+    "active_prm/config/7b_config.json"
     # Add more config paths here (should match model_names length)
-    # "/u/bjb3az/active_prm/active_prm/config/another_config.json"
+    # "active_prm/config/another_config.json"
 )
 
 output_paths=(
-# "/localtmp/models/Qwen2.5-Math-PRM-1.5B-One_geo_mean/"
-"/localtmp/models/Qwen2.5-Math-7B-PRM-One_Orm/"
+# "<your_model_dir>/Qwen2.5-Math-PRM-1.5B-One_geo_mean/"
+"<your_model_dir>/Qwen2.5-Math-7B-PRM-One_Orm/"
     # Add more output paths here (should match model_names length)
-    # "/localtmp/models/another_output/"
+    # "<your_model_dir>/another_output/"
 )
 
 aggregations=(
@@ -50,9 +50,9 @@ for i in "${!model_names[@]}"; do
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True TOKENIZERS_PARALLELISM=false deepspeed offline_train.py  \
         --config_path "$config_path" \
         --model_path "$model_path" \
-        --data_path /u/bjb3az/active_prm/dataset/openthoughts_rollouts_labelled_qwen7b_filtered/ \
+        --data_path <your_data_dir>/openthoughts_rollouts_labelled_qwen7b_filtered/ \
         --output_path "$output_path" \
-        --traj_path /u/bjb3az/active_prm/dataset/openthoughts_rollouts_labelled_qwen7b_filtered/  \
+        --traj_path <your_data_dir>/openthoughts_rollouts_labelled_qwen7b_filtered/  \
         --num_points -1 \
         --k1 1.0 \
         --k2 1.0 \
@@ -68,28 +68,28 @@ for i in "${!model_names[@]}"; do
     echo "----------------------------------------"
 done
 
-# /scratch/bjb3az/.conda/envs/active_prm/bin/python offline_selection.py \
-#     trainer.prm_path=/scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three_Selector \
+# <your_conda_env>/bin/python offline_selection.py \
+#     trainer.prm_path=<your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three_Selector \
 #     trainer.active_prm.k1=1.0 \
 #     trainer.active_prm.k2=1.0 \
 #     trainer.active_prm.k3=1.0 \
-#     data.train_dataset='/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b' \
+#     data.train_dataset='<your_data_dir>/openthoughts_rollouts/labelled_qwen7b' \
 #     data.number_points=30000 \
 #     trainer.training_args.output_dir=$data_output \
 #     data.resume_index=10000
-# /scratch/bjb3az/.conda/envs/active_prm/bin/deepspeed offline_train.py \
-#     --config_path /scratch/bjb3az/active_prm/active_prm/config/ds_config.json \
-#     --model_path /scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three \
-#     --data_path /scratch/bjb3az/active_prm/training_runs/offline_prm_data_test.pkl \
-#     --output_path /scratch/bjb3az/active_prm/outputs/train_selector/k3_trunc/ 
-# /scratch/bjb3az/.conda/envs/active_prm/bin/deepspeed offline_train.py --config_path /scratch/bjb3az/active_prm/active_prm/config/ds_config.json --model_path /scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three --data_path /scratch/bjb3az/active_prm/training_runs/offline_prm_data_30k_new.pkl --output_path /scratch/bjb3az/active_prm/outputs/train_selector/vanilla_prm/ --num_points 30000 --vanilla
+# <your_conda_env>/bin/deepspeed offline_train.py \
+#     --config_path <your_project_dir>/active_prm/config/ds_config.json \
+#     --model_path <your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three \
+#     --data_path <your_project_dir>/training_runs/offline_prm_data_test.pkl \
+#     --output_path <your_project_dir>/outputs/train_selector/k3_trunc/ 
+# <your_conda_env>/bin/deepspeed offline_train.py --config_path <your_project_dir>/active_prm/config/ds_config.json --model_path <your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three --data_path <your_project_dir>/training_runs/offline_prm_data_30k_new.pkl --output_path <your_project_dir>/outputs/train_selector/vanilla_prm/ --num_points 30000 --vanilla
 # module load cuda/12.8.0
 
 # module load cuda/12.4.1
 
-# /scratch/bjb3az/.conda/envs/active_prm/bin/python offline_selection.py \
+# <your_conda_env>/bin/python offline_selection.py \
 #     trainer.prm_path=$output_dir \
-#     data.train_dataset='/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b' \
+#     data.train_dataset='<your_data_dir>/openthoughts_rollouts/labelled_qwen7b' \
 #     data.number_points=1000 \
 #     trainer.training_args.output_dir=$data_output \
 #     data.resume_index=0 \

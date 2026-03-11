@@ -878,7 +878,7 @@ if __name__ == '__main__':
 
 
 
-# sample command: /scratch/bjb3az/.conda/envs/active_prm/bin/deepspeed offline_train.py --config_path /scratch/bjb3az/active_prm/active_prm/config/ds_config.json --model_path /scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three --data_path /scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b --output_path /scratch/bjb3az/active_prm/outputs/train_selector/ --num_points 10000
+# sample command: <your_conda_env>/bin/deepspeed offline_train.py --config_path active_prm/config/ds_config.json --model_path <your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three --data_path <your_data_dir>/openthoughts_rollouts/labelled_qwen7b --output_path <your_output_dir>/outputs/train_selector/ --num_points 10000
 # module load ninja, module load cuda/12.8.0 module load 
 
-# for trunc tune: scratch/bjb3az/.conda/envs/active_prm/bin/deepspeed offline_train.py --config_path /scratch/bjb3az/active_prm/active_prm/config/ds_config.json --model_path /scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-1.5B-Three --data_path /scratch/bjb3az/active_prm/training_runs/offline_prm_data_test.pkl --output_path /scratch/bjb3az/active_prm/outputs/train_selector/k3_trunc --num_points 10000
+# for trunc tune: scratch/bjb3az/.conda/envs/active_prm/bin/deepspeed offline_train.py --config_path active_prm/config/ds_config.json --model_path <your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three --data_path <your_output_dir>/training_runs/offline_prm_data_test.pkl --output_path <your_output_dir>/outputs/train_selector/k3_trunc --num_points 10000

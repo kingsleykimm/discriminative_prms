@@ -13,19 +13,19 @@
 #SBATCH --output=qwen3_8b_rollouts.out
 #SBATCH --error=qwen3_8b_rollouts.err
 my_env=active_prm
-pythonpath=/scratch/bjb3az/.conda/envs/active_prm/bin/python
+pythonpath=<your_conda_env>/bin/python
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
 export VLLM_RPC_TIMEOUT=50000
-export WANDB_API_KEY='f62403f47c9ed980fe4dcd7b898426121794ae40'
+export WANDB_API_KEY=${WANDB_API_KEY}
 export HYDRA_FULL_ERROR=1
 nvidia-smi
 module load cuda/12.4
 module load gcc/13.3.0
 
-/scratch/bjb3az/.conda/envs/active_prm/bin/python -m active_prm.rollout \
-    model=/scratch/bjb3az/active_prm/models/Qwen3-8B \
-    question_dataset=/scratch/bjb3az/active_prm/dataset/OpenThoughts-114k-math/data \
-    output_path=/scratch/bjb3az/active_prm/dataset/openthoughts_qwen3_8b/train.parquet \
+<your_conda_env>/bin/python -m active_prm.rollout \
+    model=<your_model_dir>/Qwen3-8B \
+    question_dataset=<your_data_dir>/OpenThoughts-114k-math/data \
+    output_path=<your_data_dir>/openthoughts_qwen3_8b/train.parquet \
     tensor_model_parallel_size=8 \
     step_response_length=16384 \
     max_prompt_length=1024 \

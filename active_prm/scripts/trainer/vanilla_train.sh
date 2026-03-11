@@ -19,15 +19,15 @@ module load miniforge
 
 conda activate active_prm
 
-data_output=/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b
-output_dir=/scratch/bjb3az/active_prm/models/traj_loss_7b/
+data_output=<your_data_dir>/openthoughts_rollouts/labelled_qwen7b
+output_dir=<your_model_dir>/traj_loss_7b/
 
-/scratch/bjb3az/.conda/envs/active_prm/bin/deepspeed offline_train.py \
-    --config_path /scratch/bjb3az/active_prm/active_prm/config/7b_config.json \
-    --model_path  /scratch/bjb3az/active_prm/models/Qwen2.5-Math-PRM-7B-Three \
+<your_conda_env>/bin/deepspeed offline_train.py \
+    --config_path <your_project_dir>/active_prm/config/7b_config.json \
+    --model_path  <your_model_dir>/Qwen2.5-Math-PRM-7B-Three \
     --data_path $data_output \
     --output_path $output_dir \
-    --traj_path /scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b \
+    --traj_path <your_data_dir>/openthoughts_rollouts/labelled_qwen7b \
     --k1 1.0 \
     --k2 1.0 \
     --k3 1.0 \
@@ -36,9 +36,9 @@ output_dir=/scratch/bjb3az/active_prm/models/traj_loss_7b/
     --vanilla
 
 
-# /scratch/bjb3az/.conda/envs/active_prm/bin/python offline_selection.py \
+# <your_conda_env>/bin/python offline_selection.py \
 #     trainer.prm_path=$output_dir \
-#     data.train_dataset='/scratch/bjb3az/active_prm/dataset/openthoughts_rollouts/labelled_qwen7b' \
+#     data.train_dataset='<your_data_dir>/openthoughts_rollouts/labelled_qwen7b' \
 #     data.number_points=-1 \
 #     trainer.training_args.output_dir=$data_output \
 #     data.resume_index=0 \

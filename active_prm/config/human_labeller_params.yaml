@@ -1,4 +1,4 @@
-model: /scratch/bjb3az/active_prm/models/Qwen3-8B
+model: <your_model_dir>/Qwen3-8B
 tensor-parallel-size: 2
 max-num-batched-tokens: 20000 # needs to be way higher
 max-model-len: 16384

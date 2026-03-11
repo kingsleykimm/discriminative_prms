@@ -1,0 +1,16 @@
+Overall: 0.5266044802554208:.3f
+Big Classification: simplicity
+NR.: 0.476
+NCL.: 0.457
+Average: 0.466
+Big Classification: soundness
+ES.: 0.564
+SC.: 0.534
+DC.: 0.477
+CI.: 0.635
+Average: 0.553
+Big Classification: sensitivity
+PS.: 0.485
+DR.: 0.535
+MS.: 0.998
+Average: 0.673

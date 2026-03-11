@@ -1,9 +1,9 @@
-model: /scratch/bjb3az/active_prm/models/Qwen3-8B # put in local model path here
+model: <your_model_dir>/Qwen3-8B # put in local model path here
 verifier: False # whether we are generating or performing verification (use QwQ-32B model with this)
 is_traj: True # whether we are doing step or trajectory verification
-question_dataset: /scratch/bjb3az/active_prm/dataset/OpenThoughts-114k-math/data # the dataset to input from
+question_dataset: <your_data_dir>/OpenThoughts-114k-math/data # the dataset to input from
 split: test
-output_path: /scratch/bjb3az/active_prm/dataset/openthoughts_rollouts_aime_math/train.parquet
+output_path: <your_data_dir>/openthoughts_rollouts_aime_math/train.parquet
 tensor_model_parallel_size: 4 # how many GPUs we are spreading the model across, should be >= 4
 max_num_batched_tokens: 8192
 max_model_len: null

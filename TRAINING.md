@@ -1,5 +1,7 @@
 # Training Guide for Process Reward Models (PRM)
 
+> **Note:** Ensure you are using the **training** virtual environment (`uv sync --extra train`). Training and evaluation require incompatible package versions — see [README.md](README.md#installation) for details.
+
 This guide explains how to train Process Reward Models using the `active_prm` codebase.
 
 ## Table of Contents
@@ -42,9 +44,15 @@ uv sync
 source .venv/bin/activate
 ```
 
-### Required Modules (HPC Environment)
+### CUDA Toolkit
+
+Ensure CUDA 12.8 and Ninja are available:
 
 ```bash
+# Option A: System-wide — install from https://developer.nvidia.com/cuda-toolkit
+# Verify with: nvcc --version
+
+# Option B: HPC with lmod
 module load cuda/12.8.0
 module load ninja
 ```
@@ -55,7 +63,7 @@ module load ninja
 export TOKENIZERS_PARALLELISM=false
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
 export WANDB_API_KEY=<your_wandb_api_key>
-export HF_HOME=/localtmp/hf_cache  # Optional: set HuggingFace cache
+export HF_HOME=<your_hf_cache_dir>  # Optional: set HuggingFace cache
 ```
 
 ---
@@ -91,7 +99,7 @@ active_prm/
 
 ## Downloading Models
 
-Models must be downloaded using **git-lfs** (Git Large File Storage). All large files (models, datasets, logits) should be cloned into `/localtmp/` for faster I/O.
+Models must be downloaded using **git-lfs** (Git Large File Storage). Clone large files to a fast local disk for better I/O performance.
 
 ### Install git-lfs
 
@@ -104,8 +112,8 @@ git lfs install
 
 ```bash
 # Create local directory for models
-mkdir -p /localtmp/models
-cd /localtmp/models
+mkdir -p <your_local_dir>/models
+cd <your_local_dir>/models
 
 # Clone 7B PRM model
 git lfs clone https://huggingface.co/kingsleykim/Qwen2.5-Math-7B-Prm-Three
@@ -121,7 +129,7 @@ git lfs clone https://huggingface.co/Qwen/Qwen2.5-Math-7B-Instruct
 
 ```bash
 # Check that large files were downloaded (not just pointers)
-ls -lh /localtmp/models/Qwen2.5-Math-7B-Prm-Three/model.safetensors
+ls -lh <your_local_dir>/models/Qwen2.5-Math-7B-Prm-Three/model.safetensors
 # Should show ~14GB for 7B model, not a few KB
 ```
 
@@ -141,17 +149,17 @@ The training script expects HuggingFace datasets with the following columns:
 
 ### Clone Datasets
 
-Large datasets should be cloned into `/localtmp/` for performance:
+Large datasets should be cloned to a fast local disk for performance:
 
 ```bash
-mkdir -p /localtmp/datasets
-cd /localtmp/datasets
+mkdir -p <your_local_dir>/datasets
+cd <your_local_dir>/datasets
 
 # Clone training dataset
 git lfs clone https://huggingface.co/datasets/<dataset_path>
 
 # Or copy from shared storage
-cp -r /path/to/dataset /localtmp/datasets/
+cp -r /path/to/dataset <your_local_dir>/datasets/
 ```
 
 ### Dataset Example
@@ -255,9 +263,9 @@ Jointly trains on step-level and trajectory-level data with separate losses.
 ```bash
 deepspeed offline_train.py \
     --config_path config/ds_config.json \
-    --model_path /localtmp/models/Qwen2.5-Math-1.5B-Prm-Three \
-    --data_path /localtmp/datasets/prm_training_data \
-    --output_path /localtmp/models/output_1.5b \
+    --model_path <your_local_dir>/models/Qwen2.5-Math-1.5B-Prm-Three \
+    --data_path <your_local_dir>/datasets/prm_training_data \
+    --output_path <your_local_dir>/models/output_1.5b \
     --vanilla \
     --num_points 10000 \
     --epochs 1
@@ -268,9 +276,9 @@ deepspeed offline_train.py \
 ```bash
 TOKENIZERS_PARALLELISM=false deepspeed offline_train.py \
     --config_path config/7b_config.json \
-    --model_path /localtmp/models/Qwen2.5-Math-7B-Prm-Three \
-    --data_path /localtmp/datasets/openthoughts_rollouts_labelled \
-    --output_path /localtmp/models/7b_traj_loss \
+    --model_path <your_local_dir>/models/Qwen2.5-Math-7B-Prm-Three \
+    --data_path <your_local_dir>/datasets/openthoughts_rollouts_labelled \
+    --output_path <your_local_dir>/models/7b_traj_loss \
     --vanilla \
     --traj_loss \
     --agg min \
@@ -283,9 +291,9 @@ TOKENIZERS_PARALLELISM=false deepspeed offline_train.py \
 ```bash
 TOKENIZERS_PARALLELISM=false deepspeed offline_train.py \
     --config_path config/warmup_config.json \
-    --model_path /localtmp/models/Qwen2.5-Math-7B-Prm-Three \
-    --data_path /localtmp/datasets/prm_data \
-    --output_path /localtmp/models/7b_contrastive \
+    --model_path <your_local_dir>/models/Qwen2.5-Math-7B-Prm-Three \
+    --data_path <your_local_dir>/datasets/prm_data \
+    --output_path <your_local_dir>/models/7b_contrastive \
     --vanilla \
     --traj_loss \
     --agg min \

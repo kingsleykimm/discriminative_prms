@@ -479,7 +479,7 @@ def create_grid_plot(datasets, file_name, plot_name, model_order=None):
     
     # Save the plot
     if not file_name:
-        output_path = f'/u/bjb3az/active_prm/{model_names_str}_grid_comparison.png'
+        output_path = f'<your_project_dir>/{model_names_str}_grid_comparison.png'
     else:
         output_path = file_name
     plt.savefig(output_path, dpi=300, bbox_inches='tight', facecolor='white', edgecolor='none')
