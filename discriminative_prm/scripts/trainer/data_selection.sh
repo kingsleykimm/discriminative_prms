@@ -1,0 +1,43 @@
+#!/bin/bash
+#SBATCH --job-name=data_selection
+#SBATCH -A cywlab
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --time=4:00:00
+#SBATCH --partition=gpu
+#SBATCH --gres=gpu:a100:8
+#SBATCH --constraint=a100_80gb
+#SBATCH --cpus-per-task=8
+#SBATCH --mem-per-cpu=16G
+#SBATCH --output=data_selection.out
+#SBATCH --error=data_selection.err
+
+
+
+
+module load cuda/12.4
+module load gcc/14.2.0
+module load miniforge
+accelerate_path=<your_conda_env>/bin/accelerate
+
+export WANDB_API_KEY=${WANDB_API_KEY}
+export HF_HOME="${HF_HOME}"
+export GPUS_PER_NODE=8
+
+export LAUNCHER="<your_conda_env>/bin/python -m discriminative_prm.offline_selection \
+    "
+export SCRIPT_ARGS="
+        trainer.prm_path=<your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three \
+        trainer.human_labeller.human_labeller_type='testing_dummy' \
+        trainer.training_args.num_train_epochs=3 \
+        trainer.is_active=False \
+        trainer.discriminative_prm.k1=0.2 \
+        trainer.discriminative_prm.k2=0 \
+        trainer.discriminative_prm.k3=0 \
+        data.train_dataset=<your_data_dir>/openthoughts_rollouts/labelled_qwen7b \
+        data.number_points=30000 \
+"       
+export CMD="$LAUNCHER $SCRIPT_ARGS"
+
+
+srun $CMD

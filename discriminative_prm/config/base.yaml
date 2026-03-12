@@ -1,0 +1,58 @@
+
+data:
+  train_dataset: <your_data_dir>/actprm_modified/
+  eval_dataset: []
+  max_prompt_length: 4096 # this is subject to change based on the dataset
+  label_type: 'hard_labels'
+  number_points: 30000
+  resume_index: 0
+  selection_type: 'offline'
+trainer:
+  prm_path: <your_model_dir>/Qwen2.5-Math-PRM-1.5B-Three
+  human_labeller:
+    host: '0.0.0.0'
+    server_port: 8000
+    human_labeller_type: 'testing_dummy'
+    model_name: <your_model_dir>/QwQ-32B
+    api_key: hidden
+    num_trajectories: 1024 # essentially the batch size, we can divide this by $n$ to get the number of actual questions that will be sampled
+    temperature: 0.6
+    min_p: 0.0
+    top_p: 0.95
+    top_k: 40
+    repetition_penalty: 1.1
+    n: 8
+    traj_response_length: 16384 # this should also depend on the max input lengths in our dataset
+    step_response_length: 16384
+    # for vllm rollout
+    ignore_eos: False
+  training_args:
+    output_dir: <your_output_dir>/training_runs/
+    report_to: 'wandb'
+    eval_strategy: "no"
+    logging_strategy: 'steps'
+    save_strategy: 'steps'
+    save_steps: 250
+    logging_steps: 25
+    ddp_backend: 'nccl'
+    fsdp: "full_shard" # for now, we need to test on single GPU
+    fsdp_config:
+      activation_checkpointing: True
+      sync_module_states: True
+    run_name: discriminative_prm_training
+    torch_compile: True
+    per_device_train_batch_size: 16
+    use_liger_kernel: True
+    dataloader_num_workers: 4
+    gradient_accumulation_steps: 2
+    learning_rate: 1e-5
+    lr_scheduler_type: "linear"
+    warmup_steps: 300
+    num_train_epochs: 1
+  is_active: True
+  discriminative_prm:
+    k1: 0.5
+    k2: 0.5
+    k3: 0.5
+  bad_index: 2
+seed: 42
