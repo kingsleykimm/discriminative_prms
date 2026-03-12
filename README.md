@@ -224,10 +224,13 @@ See [EVALUATE.md](EVALUATE.md) for arguments, output formats, and example script
 
 | Model | HuggingFace Path |
 |---|---|
-| Qwen2.5-Math-7B-Prm-Three | `kingsleykim/Qwen2.5-Math-7B-Prm-Three` |
-| Qwen2.5-Math-1.5B-Prm-Three | `kingsleykim/Qwen2.5-Math-1.5B-Prm-Three` |
+| Qwen2.5-Math-7B-Prm-Three | `https://huggingface.co/kingsleykim/Qwen2.5-Math-7B-Prm-Three/` |
+| Qwen2.5-Math-1.5B-Prm-Three | `https://huggingface.co/kingsleykim/Qwen2.5-Math-PRM-1.5B-Three` | 
 | Qwen2.5-Math-7B-Instruct (base) | `Qwen/Qwen2.5-Math-7B-Instruct` |
+| Qwen2.5-Math-PRM-1.5B-Single (one-head PRM, 1.5B) | `https://huggingface.co/kingsleykim/Qwen2.5-Math-PRM-1.5B-Single`
+| Qwen2.5-Math-PRM-7B-Single (one-head PRM, 7B) | `https://huggingface.co/kingsleykim/Qwen2.5-Math-7B-PRM-Single/`
 
+We also tuned and ablated with two, four and five for the number of reward model heads - if you would like those model weights, please email me at kingsleykimm@gmail.com.
 ### Downloading
 
 ```bash
@@ -249,6 +252,8 @@ Training datasets are HuggingFace datasets with three columns:
 | `hard_labels` | list[int] | Per-step label: 0=correct, 1=neutral, 2=incorrect |
 | `correct` | bool | Whether the final answer is correct |
 
+Note: `hard_labels` is only used for the Vanilla PRM, which uses the per-step labels in the cross entropy loss. For training the PRMs we describe in the paper, the loss will only depend on the `correct` column.
+
 ## Experiment Tracking
 
 Training logs to [Weights & Biases](https://wandb.ai). Set `WANDB_API_KEY` before training.
@@ -257,7 +262,7 @@ Training logs to [Weights & Biases](https://wandb.ai). Set `WANDB_API_KEY` befor
 
 - **vLLM 3-label patch**: vLLM 0.11.0 must be manually patched for 3-label PRM scoring (see [Installation](#5-vllm-patch-for-3-label-prm))
 - **Incompatible environments**: Training and evaluation require different torch/transformers versions; use separate virtual environments
-- **flash-attn build**: Requires CUDA headers at build time. Ensure `CUDA_HOME` is set and the CUDA toolkit is accessible
+- **flash-attn build**: Requires CUDA headers at build time. Ensure `CUDA_HOME` is set and the CUDA toolkit is accessible. uv and the flash-attn also have extensive documentation on best practices for installation. What I found helpful is to always download the wheel that matches your Pytorch and CUDA versions, or as close as you can get.
 
 ## Citation
 
@@ -265,7 +270,7 @@ Training logs to [Weights & Biases](https://wandb.ai). Set `WANDB_API_KEY` befor
 @inproceedings{kim2026learning,
   title={Learning Discriminative Process Reward Models without Step Labels},
   author={Kim, Kingsley and Liu, Haolin and Wei, Chen-Yu},
-  booktitle={International Conference on Learning Representations (ICLR)},
+  booktitle={ICLR 2026 Workshop on Scaling Post-training for LLMs (SPOT @ ICLR)},
   year={2026},
   url={https://openreview.net/forum?id=df3p10k2kq}
 }
