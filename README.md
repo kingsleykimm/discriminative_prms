@@ -1,4 +1,4 @@
-# Active PRM
+# \[SPOT @ ICLR 2026\] Learning Discriminative Process Reward Models without Step Labels 
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![CUDA 12.8](https://img.shields.io/badge/CUDA-12.8-green.svg)](https://developer.nvidia.com/cuda-toolkit)
