@@ -91,6 +91,8 @@ uv sync --extra eval
 source .venv/bin/activate
 ```
 
+**PRMBENCH** The PRMBench directory under the eval/ folder is a fork of the PRMBench repository, modified in order to fit the discriminative PRM scoring. Look at the PRMBench/README.md file for more details and instructions for steup - it also uses uv for environment management.
+
 ### 5. vLLM patch for 3-label PRM
 
 > **Warning**
