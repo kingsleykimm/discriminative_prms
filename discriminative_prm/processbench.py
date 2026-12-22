@@ -106,7 +106,7 @@ def prm_vllm(reward_model_path, subsets="gsm8k,math,olympiadbench,omnimath", rat
               pooler_config={
                 "pooling_type" : "STEP",
                 "step_tag_id" : 151651, 
-                "softmax" : "true",
+                "use_activation" : True,
               },
               hf_overrides = {
                 "num_labels" : 1,

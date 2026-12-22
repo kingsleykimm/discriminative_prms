@@ -53,7 +53,7 @@ git clone https://github.com/ssmisya/PRMBench
 cd PRMBench
 
 # Optional: create a conda virtual environment
-conda create -n mr_eval python=3.10
+conda create -n mr_eval python=3.12
 conda activate mr_eval
 
 # Install dependencies, you can install pytorch according to your CUDA version
