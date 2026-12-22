@@ -150,6 +150,14 @@ class Qwen2RotaryEmbedding(nn.Module):
             seq_len=max_position_embeddings, device=self.inv_freq.device, dtype=torch.get_default_dtype()
         )
 
+    def reset_buffers(self):
+        device = self.inv_freq.device
+        steps = torch.arange(0, self.dim, 2, dtype=torch.int64).float().to(device)
+        self.register_buffer("inv_freq", 1.0 / (self.base ** (steps / self.dim)), persistent=False)
+        self._set_cos_sin_cache(
+            seq_len=self.max_position_embeddings, device=device, dtype=torch.get_default_dtype()
+        )
+
     def _set_cos_sin_cache(self, seq_len, device, dtype):
         self.max_seq_len_cached = seq_len
         t = torch.arange(self.max_seq_len_cached, device=device, dtype=torch.int64).type_as(self.inv_freq)
@@ -708,6 +716,7 @@ class Qwen2PreTrainedModel(PreTrainedModel):
     _no_split_modules = ["Qwen2DecoderLayer"]
     _skip_keys_device_placement = "past_key_values"
     _supports_flash_attn_2 = True
+    _supports_flash_attn = True  # name used by transformers 5
     _supports_sdpa = True
     _supports_cache_class = True
 
@@ -721,6 +730,10 @@ class Qwen2PreTrainedModel(PreTrainedModel):
             module.weight.data.normal_(mean=0.0, std=std)
             if module.padding_idx is not None:
                 module.weight.data[module.padding_idx].zero_()
+        elif isinstance(module, Qwen2RotaryEmbedding):
+            # transformers 5 builds the model on the meta device, which leaves these non-persistent
+            # buffers uninitialised after from_pretrained, so they have to be rebuilt here.
+            module.reset_buffers()
 
 
 QWEN2_INPUTS_DOCSTRING = r"""

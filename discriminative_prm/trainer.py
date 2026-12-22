@@ -231,9 +231,9 @@ class DiscriminativePRMTrainer(Trainer):
         training_args = TrainingArguments(**training_args_dict)
         model = None
         if 'qwen2' in config.prm_path.lower():
-            model = Qwen2ForProcessRewardModel.from_pretrained(config.prm_path)
+            model = Qwen2ForProcessRewardModel.from_pretrained(config.prm_path, torch_dtype=torch.float32)
         elif 'qwen3' in config.prm_path.lower():
-            model = Qwen3ForProcessRewardModel.from_pretrained(config.prm_path)
+            model = Qwen3ForProcessRewardModel.from_pretrained(config.prm_path, torch_dtype=torch.float32)
 
         self.total_labels = 0
         self.trained_labels = 0
